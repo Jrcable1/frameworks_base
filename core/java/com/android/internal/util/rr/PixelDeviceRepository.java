@@ -215,8 +215,12 @@ public final class PixelDeviceRepository {
         return configured == null || configured.trim().isEmpty() ? null : configured.trim();
     }
 
-    /** Launch SDK of a codename in the table, or null for an unknown or missing one. */
-    private static String getKnownInitialSdkInt(String device) {
+    /**
+     * Launch SDK of a codename in the table, or null for an unknown or missing one.
+     * Settings uses this to suggest a fingerprint and to rederive
+     * DEVICE_INITIAL_SDK_INT without keeping a second copy of the table.
+     */
+    public static String getKnownInitialSdkInt(String device) {
         if (device == null) return null;
         switch (device) {
             case "oriole":
@@ -250,6 +254,7 @@ public final class PixelDeviceRepository {
             case "grizzly":
             case "kodiak":
             case "yogi":
+            case "formosan":
                 return "37";
             default:
                 return null;

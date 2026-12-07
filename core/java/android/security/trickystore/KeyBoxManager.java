@@ -48,6 +48,7 @@ import java.security.spec.RSAPrivateCrtKeySpec;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
@@ -150,6 +151,18 @@ public class KeyBoxManager {
      * @return false if the document was rejected as incomplete or holds no usable key,
      *         true otherwise
      */
+    // Upper bound for a keybox document; real ones are a few KiB.
+    private static final int MAX_KEYBOX_XML_CHARS = 1024 * 1024;
+
+    // Reject before parsing: oversized, or declaring a DTD or entities (the
+    // classic way to make a small document blow up during expansion). Keyboxes
+    // use neither.
+    static boolean unsafeXml(String xml) {
+        if (xml.length() > MAX_KEYBOX_XML_CHARS) return true;
+        String upper = xml.toUpperCase(Locale.ROOT);
+        return upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY");
+    }
+
     public boolean parseKeybox(String xmlContent) {
         // Parse into a private map and publish it at the end, so a concurrent
         // attestation never sees a half-filled or empty keybox mid-refresh.
@@ -158,6 +171,10 @@ public class KeyBoxManager {
             mKeyboxes = next;
             AttestationUtils.invalidateFallbackBootState();
             return true;
+        }
+        if (unsafeXml(xmlContent)) {
+            Log.w(TAG, "Rejecting oversized or unsafe keybox document, keeping the loaded keyboxes");
+            return false;
         }
         if (!parseInto(next, xmlContent)) return false;
         if (next.isEmpty()) {
@@ -181,6 +198,7 @@ public class KeyBoxManager {
      */
     public static String validate(String rawXml) {
         if (rawXml == null || rawXml.trim().isEmpty()) return "Keybox is empty";
+        if (unsafeXml(rawXml)) return "Keybox is oversized or contains prohibited XML declarations";
         String problem = TrickyStoreService.keyboxProblem(rawXml);
         if (problem != null) return problem;
         Map<String, KeyBox> parsed = new ConcurrentHashMap<>();

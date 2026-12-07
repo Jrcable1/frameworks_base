@@ -464,6 +464,9 @@ public class TrickyStoreService {
      */
     public static String keyboxProblem(String xml) {
         if (xml == null) return "Keybox is empty";
+        if (KeyBoxManager.unsafeXml(xml)) {
+            return "Keybox is oversized or contains prohibited XML declarations";
+        }
         if (!KEY_ECDSA.matcher(xml).find() && !KEY_RSA.matcher(xml).find()) {
             return "No ECDSA or RSA key block";
         }

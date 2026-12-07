@@ -846,8 +846,10 @@ public abstract class AndroidKeyStoreKeyPairGeneratorSpi extends KeyPairGenerato
                     && (mAttestKeyDescriptor == null
                         || hasSoftwareAttestSigner(mAttestKeyDescriptor))
                     && !isCurve25519(mEcCurveName)
-                    && !"TrickyStoreTeeCheck".equals(mEntryAlias)
-                    && !"trickystore_attestation_key".equals(mEntryAlias)
+                    && (mEntryAlias == null
+                        || !mEntryAlias.startsWith("TrickyStoreTeeCheck"))
+                    && (mEntryAlias == null
+                        || !mEntryAlias.startsWith("trickystore_attestation_key"))
                     && !AndroidKeyStoreSpi.isInternalAttestSignerAlias(mEntryAlias);
             boolean strongBoxKeyboxAvailable = false;
             if (eligible) {

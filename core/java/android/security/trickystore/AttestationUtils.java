@@ -71,6 +71,7 @@ public final class AttestationUtils {
     private static volatile boolean sBootKeyFallback;
     private static volatile boolean sBootHashFallback;
     private static volatile int sKeyMintAidlVersion;
+    private static volatile boolean sBootHashExtractionInProgress = false;
 
     private AttestationUtils() {}
 
@@ -377,6 +378,14 @@ public final class AttestationUtils {
     }
 
     private static byte[] getBootHashLegacy() {
+        // A post-processed TEE probe calls back into getBootHash while
+        // extractBootHashFromTee is still on the stack. Do not re-enter it
+        // or cache a fallback over the probe that is in progress.
+        if (sBootHashExtractionInProgress) {
+            byte[] derived = deriveFromKeybox(true);
+            if (!isNullOrZeroBootHash(derived)) return derived;
+            return generateRandomBytes(DIGEST_SIZE_BYTES);
+        }
         byte[] hash = sBootHash;
         if (!isNullOrZeroBootHash(hash)) return hash;
         synchronized (AttestationUtils.class) {
@@ -593,6 +602,10 @@ public final class AttestationUtils {
             startBackgroundProbe();
             return null;
         }
+        if (sBootHashExtractionInProgress) {
+            return null;
+        }
+        sBootHashExtractionInProgress = true;
         final String alias = "trickystore_attestation_key";
         KeyStore ks = null;
         try {
@@ -703,6 +716,7 @@ public final class AttestationUtils {
                     Log.w(TAG, "Failed to remove temporary TEE probe key", e);
                 }
             }
+            sBootHashExtractionInProgress = false;
         }
     }
 
@@ -712,8 +726,10 @@ public final class AttestationUtils {
 
     public static int getOsVersion() {
         // Track the (spoofed) platform release so the attested OS version matches
-        // the build the device reports rather than the real SDK level.
-        Integer fromRelease = osVersionFromRelease(Build.VERSION.RELEASE);
+        // the build the device reports. Prefer the PIF field: the cert processor
+        // builds this leaf in system_server, where Build.VERSION is unspoofed.
+        Integer fromRelease = osVersionFromRelease(
+                spoofedBuildField("RELEASE", Build.VERSION.RELEASE));
         if (fromRelease != null) return fromRelease;
         switch (Build.VERSION.SDK_INT) {
             case Build.VERSION_CODES.Q: return 100000;
@@ -735,6 +751,16 @@ public final class AttestationUtils {
         int major = Integer.parseInt(m.group(1));
         int minor = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
         return major < 1 || major > 99 ? null : major * 10000 + minor * 100;
+    }
+
+    private static String spoofedBuildField(String key, String fallback) {
+        try {
+            String spoofed = android.security.pif.PlayIntegritySpoofService
+                    .getInstance().getSpoofedBuildField(key);
+            if (spoofed != null && !spoofed.isEmpty()) return spoofed;
+        } catch (Throwable ignored) {
+        }
+        return fallback;
     }
 
     public static int getAttestVersion() {
@@ -974,10 +1000,12 @@ public final class AttestationUtils {
     }
 
     private static int getSpoofedBuildPatchLevel(boolean isLong) {
-        // Match the spoofed build security patch. bionic serves
-        // persist.sys.pif.security_patch here for an app process.
-        String patch = SystemProperties.get("ro.build.version.security_patch", "");
-        if (!patch.isEmpty()) {
+        // Match the spoofed build security patch. Prefer the PIF field: the
+        // cert processor runs in system_server, where this prop is unspoofed.
+        // An app process still sees persist.sys.pif.security_patch here.
+        String patch = spoofedBuildField("SECURITY_PATCH",
+                SystemProperties.get("ro.build.version.security_patch", ""));
+        if (patch != null && !patch.isEmpty()) {
             Integer parsed = parsePatchLevel(patch, isLong);
             if (parsed != null) return parsed;
         }

@@ -38,6 +38,7 @@ import android.os.UserManager;
 import android.provider.Settings;
 import android.security.pif.PlayIntegritySpoofService;
 import android.security.trickystore.AttestationUtils;
+import android.security.trickystore.CertProcessorService;
 import android.security.trickystore.TrickyStoreService;
 import android.util.ArraySet;
 import android.util.Base64;
@@ -211,6 +212,10 @@ public class RrSpoofManager implements IRrSpoofManager {
 
     @Override
     public void systemReady() {
+        // keystore2 waits on this service for every attested generateKey.
+        // Register it with the rest of spoof startup. SystemServer's Bypass
+        // Charge registration stays where it is.
+        CertProcessorService.register();
         mContext = NtServiceInjector.getCtx();
         if (mContext == null) {
             Log.w(TAG, "Context unavailable, deferring init");

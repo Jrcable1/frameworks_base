@@ -795,6 +795,17 @@ public final class PlayIntegritySpoofService {
         return mBuildFields;
     }
 
+    /**
+     * A loaded PIF build field, or null. The keystore cert processor runs in
+     * system_server, where {@code Build} is not spoofed, so generated leaves
+     * read the profile from here. A disabled spoof does not contribute fields.
+     */
+    public String getSpoofedBuildField(String key) {
+        ensureLoaded();
+        if (!mConfigLoaded || !mSpoofBuild || key == null) return null;
+        return mBuildFields.get(key);
+    }
+
     public String getSpoofVendingFinger() {
         return mSpoofVendingFinger;
     }

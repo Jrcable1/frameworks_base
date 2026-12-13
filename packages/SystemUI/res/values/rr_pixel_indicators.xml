@@ -1,0 +1,4 @@
+<resources>
+    <string name="rr_volte_voice">Voice service over LTE</string>
+    <string name="rr_wifi_voice">Voice service over Wi-Fi</string>
+</resources>

@@ -335,6 +335,10 @@ class IslandView @JvmOverloads constructor(
         return super.onApplyWindowInsets(insets)
     }
 
+    /** The camera clock yields while a live pill owns the center of the bar. */
+    fun occupiesCamera(): Boolean = active && visible &&
+        (state.primary != null || scene.pillFace != null || scene.shownBubble != null)
+
     // What the island shows
 
     override fun onIslandChanged(state: IslandState) {

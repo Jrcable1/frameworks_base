@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- Each row contains RGB, saturation, contrast, exposure and hue (degrees). -->
+    <integer-array name="config_rrPixelColorPresets" translatable="false">
+        <!-- X_REALITY -->
+        <item>252</item>
+        <item>227</item>
+        <item>228</item>
+        <item>278</item>
+        <item>260</item>
+        <item>264</item>
+        <item>0</item>
+        <!-- TRILUMINOUS_PRO -->
+        <item>250</item>
+        <item>235</item>
+        <item>255</item>
+        <item>260</item>
+        <item>260</item>
+        <item>280</item>
+        <item>3</item>
+        <!-- VIVID -->
+        <item>240</item>
+        <item>240</item>
+        <item>225</item>
+        <item>281</item>
+        <item>255</item>
+        <item>262</item>
+        <item>0</item>
+        <!-- CINEMA -->
+        <item>255</item>
+        <item>240</item>
+        <item>222</item>
+        <item>248</item>
+        <item>261</item>
+        <item>252</item>
+        <item>0</item>
+        <!-- READING -->
+        <item>255</item>
+        <item>231</item>
+        <item>205</item>
+        <item>235</item>
+        <item>255</item>
+        <item>250</item>
+        <item>0</item>
+    </integer-array>
+</resources>

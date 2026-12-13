@@ -36,6 +36,7 @@ import static android.view.PointerIcon.POINTER_ICON_VECTOR_STYLE_STROKE_END;
 import android.annotation.Nullable;
 import android.compat.annotation.UnsupportedAppUsage;
 import android.content.ComponentName;
+import android.content.res.Resources;
 import android.hardware.display.ColorDisplayManager;
 import android.os.BatteryManager;
 import android.provider.Settings.System;
@@ -123,7 +124,10 @@ public class SystemSettingsValidators {
                                             && setting
                                                     <= ColorDisplayManager
                                                             .VENDOR_COLOR_MODE_RANGE_MAX;
-                            return isInFrameworkRange || isInVendorRange;
+                            return isInFrameworkRange || isInVendorRange
+                                    || (ColorDisplayManager.isColorPreset(setting)
+                                            && ColorDisplayManager.supportsPixelColorPresets(
+                                                    Resources.getSystem()));
                         } catch (NumberFormatException | NullPointerException e) {
                             return false;
                         }

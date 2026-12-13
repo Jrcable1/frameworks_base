@@ -174,6 +174,7 @@ public class PowerUI implements
     }
 
     public void start() {
+        PixelBatteryShare.get(mContext);
         mScreenOffTime = mPowerManager.isScreenOn() ? -1 : SystemClock.elapsedRealtime();
         mLastConfiguration.setTo(mContext.getResources().getConfiguration());
 

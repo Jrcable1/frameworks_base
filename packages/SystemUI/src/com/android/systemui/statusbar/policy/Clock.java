@@ -757,6 +757,12 @@ public class Clock extends TextView implements
         }
     }
 
+    final Calendar cameraTime() { return mCalendar; }
+
+    final boolean cameraIs24Hour() {
+        return DateFormat.is24HourFormat(getContext(), mCurrentUserId);
+    }
+
     private CharSequence getSmallTime() {
         Context context = getContext();
         boolean is24 = DateFormat.is24HourFormat(context, mCurrentUserId);

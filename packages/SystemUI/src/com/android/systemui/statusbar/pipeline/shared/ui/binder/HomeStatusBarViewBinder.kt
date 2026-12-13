@@ -50,6 +50,8 @@ import com.android.systemui.statusbar.events.shared.model.SystemEventAnimationSt
 import com.android.systemui.statusbar.pipeline.shared.ui.model.VisibilityModel
 import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel
 import com.android.systemui.statusbar.phone.ui.StatusBarIconController
+import com.android.internal.util.CameraClockGeometry
+import com.android.systemui.statusbar.policy.CameraClock
 import com.android.systemui.statusbar.policy.Clock
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -89,6 +91,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         val hideForHun: Boolean,
         val chipStyle: Int,
         val position: Int,
+        val cameraMode: Int = 0,
         val visibilityModel: VisibilityModel,
         val gradientStartColor: Int = Color.parseColor("#FF6B6B"),
         val gradientEndColor: Int = Color.parseColor("#4ECDC4"),
@@ -112,6 +115,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
     ) {
         // Set some top-level views to gone before we get started
         val systemInfoView = view.requireViewById<View>(R.id.status_bar_end_side_content)
+        val cameraClock = view.findViewById<CameraClock>(R.id.rr_camera_clock)
         val leftClock: Clock = view.requireViewById(R.id.clock)
         val centerClock: Clock? = view.findViewById(R.id.clock_center)
         val rightClock: Clock? = view.findViewById(R.id.clock_right)
@@ -158,6 +162,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                     )
                 val iconHideListUri: Uri =
                     Settings.Secure.getUriFor(StatusBarIconController.ICON_HIDE_LIST)
+                val cameraUri = Settings.System.getUriFor(CameraClockGeometry.SETTING)
                 val statusBarClockUri: Uri =
                     LineageSettings.System.getUriFor(LineageSettings.System.STATUS_BAR_CLOCK)
                 val statusBarClockChipUri: Uri =
@@ -186,6 +191,14 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                 val contentObserver =
                     object : ContentObserver(Handler(Looper.getMainLooper())) {
                         override fun onChange(selfChange: Boolean, uri: Uri?) {
+                            if (uri == cameraUri && !ClockModernization.isEnabled) {
+                                val mode = Settings.System.getIntForUser(context.contentResolver,
+                                    CameraClockGeometry.SETTING, 0, UserHandle.USER_CURRENT)
+                                cameraClock?.watch(mode) { fit ->
+                                    clockState.update { it.copy(cameraMode = fit) }
+                                }
+                                return
+                            }
                             batteryVisible.update { current ->
                                 when (uri) {
                                     iconHideListUri -> {
@@ -279,7 +292,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                         }
                     }
 
-                val urisToObserve = listOf(clockAutoHideUri, iconHideListUri, statusBarClockUri,
+                val urisToObserve = listOf(cameraUri, clockAutoHideUri, iconHideListUri, statusBarClockUri,
                     statusBarClockChipUri, gradientStartColorUri, gradientEndColorUri, gradientAngleUri,
                     gradientMaskTextUri, flatlineUri)
                 urisToObserve.forEach { uri ->
@@ -386,6 +399,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                     launch {
                         var lastChipStyle: Int? = null
                         var lastClockPosition: Int? = null
+                        var lastCameraMode = 0
                         var lastGradientStartColor: Int? = null
                         var lastGradientEndColor: Int? = null
                         var lastGradientAngle: Float? = null
@@ -393,9 +407,10 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                         var lastFlatline: Boolean? = null
 
                         clockState.collect { state ->
-                            // We only want to hide left clock for HUN
+                            val cameraActive = state.cameraMode != 0 && cameraClock != null
+                            // Keep the existing clock position as the fallback.
                             val hunBlocksClock =
-                                state.position == CLOCK_POSITION_LEFT && state.hideForHun
+                                !cameraActive && state.position == CLOCK_POSITION_LEFT && state.hideForHun
 
                             // Apply denylist on top of ViewModel visibility
                             val finalVisibility =
@@ -412,7 +427,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
 
                             // Pick active clock view
                             val activeClock: Clock? =
-                                when (state.position) {
+                                if (cameraActive) cameraClock else when (state.position) {
                                     CLOCK_POSITION_CENTER -> centerClock ?: leftClock
                                     CLOCK_POSITION_RIGHT -> rightClock ?: leftClock
                                     CLOCK_POSITION_LEFT -> leftClock
@@ -420,6 +435,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                                 }
 
                             // Hide all clocks first
+                            if (!cameraActive) cameraClock?.visibility = View.GONE
                             leftClock.visibility = View.GONE
                             centerClock?.visibility = View.GONE
                             rightClock?.visibility = View.GONE
@@ -437,13 +453,15 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                                 )
                             val chipNeedsUpdate = (lastChipStyle != state.chipStyle)
                                         || (lastClockPosition != state.position)
+                                        || (lastCameraMode != state.cameraMode)
                                         || gradientParamsChanged
                                         || (lastFlatline != state.flatline)
                             if (chipNeedsUpdate) {
                                 applyClockChip(
                                     context = context,
                                     chipStyle = state.chipStyle,
-                                    activeClock = activeClock,
+                                    // Camera positions only draw digits in the measured space.
+                                    activeClock = if (cameraActive) null else activeClock,
                                     leftClock = leftClock,
                                     centerClock = centerClock,
                                     rightClock = rightClock,
@@ -458,6 +476,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                                 )
                                 lastFlatline = state.flatline
                                 lastChipStyle = state.chipStyle
+                                lastCameraMode = state.cameraMode
                                 lastClockPosition = state.position
                                 lastGradientStartColor = state.gradientStartColor
                                 lastGradientEndColor = state.gradientEndColor

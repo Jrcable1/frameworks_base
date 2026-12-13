@@ -85,6 +85,29 @@ public class PhoneStatusBarView extends FrameLayout {
      * Draw this many pixels into the left/right side of the cutout to optimally use the space
      */
     private int mCutoutSideNudge = 0;
+    private int mNormalCutoutWidth;
+
+    public boolean canPlaceCameraClock() {
+        return mCutoutSpace != null && mCutoutSpace.getVisibility() == VISIBLE
+                && getDisplay() != null && getDisplay().getRotation() == Surface.ROTATION_0
+                && getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+    }
+
+    public boolean reserveCameraClock(int width) {
+        if (mCutoutSpace == null) return false;
+        ViewGroup.LayoutParams params = mCutoutSpace.getLayoutParams();
+        int target = mNormalCutoutWidth;
+        if (width > 0) {
+            View contents = findViewById(R.id.status_bar_contents);
+            int offset = getPaddingLeft() + contents.getPaddingLeft()
+                    - getPaddingRight() - contents.getPaddingRight();
+            target = Math.max(target, width + Math.abs(offset));
+        }
+        if (params.width == target) return false;
+        params.width = target;
+        mCutoutSpace.setLayoutParams(params);
+        return true;
+    }
 
     public PhoneStatusBarView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -400,7 +423,8 @@ public class PhoneStatusBarView extends FrameLayout {
 
         bounds.left = bounds.left + mCutoutSideNudge;
         bounds.right = bounds.right - mCutoutSideNudge;
-        lp.width = bounds.width();
+        mNormalCutoutWidth = bounds.width();
+        lp.width = mNormalCutoutWidth;
         lp.height = bounds.height();
     }
 
@@ -429,6 +453,16 @@ public class PhoneStatusBarView extends FrameLayout {
 
         // RR Island sits on the camera hole, which can be inside these insets (a corner hole):
         // like the centered area it spans the whole bar, and it draws over the padding.
+        View camera = findViewById(R.id.rr_camera_clock);
+        if (camera != null) {
+            setClipToPadding(false);
+            LayoutParams params = (LayoutParams) camera.getLayoutParams();
+            if (params.leftMargin != -insets.left || params.topMargin != -insets.top
+                    || params.rightMargin != -insets.right || params.bottomMargin != -getPaddingBottom()) {
+                params.setMargins(-insets.left, -insets.top, -insets.right, -getPaddingBottom());
+                camera.setLayoutParams(params);
+            }
+        }
         View island = findViewById(R.id.rr_island);
         if (island != null) {
             setClipToPadding(false);

@@ -37,6 +37,7 @@ import com.android.systemui.plugins.ActivityStarter;
 import com.android.systemui.plugins.FalsingManager;
 import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.plugins.qs.QSTile.BooleanState;
+import com.android.systemui.power.PixelBatteryShare;
 import com.android.systemui.qs.QSHost;
 import com.android.systemui.qs.QsEventLogger;
 import com.android.systemui.qs.logging.QSLogger;
@@ -55,6 +56,8 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
 
     public static final String TILE_SPEC = "powershare";
 
+    private final PixelBatteryShare mPixelShare;
+    private final Runnable mShareChanged = this::refreshState;
     private IPowerShare mPowerShare;
     private BatteryController mBatteryController;
     private NotificationManager mNotificationManager;
@@ -80,12 +83,16 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
     ) {
         super(host, uiEventLogger, backgroundLooper, mainHandler, falsingManager, metricsLogger,
                 statusBarStateController, activityStarter, qsLogger);
+        mPixelShare = PixelBatteryShare.get(mContext);
+        mBatteryController = batteryController;
         mPowerShare = getPowerShare();
+        if (mPixelShare != null) {
+            mPixelShare.addListener(mShareChanged);
+            return;
+        }
         if (mPowerShare == null) {
             return;
         }
-
-        mBatteryController = batteryController;
         mNotificationManager = mContext.getSystemService(NotificationManager.class);
 
         NotificationChannel notificationChannel = new NotificationChannel(CHANNEL_ID,
@@ -112,7 +119,7 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
 
     @Override
     public void refreshState() {
-        updatePowerShareState();
+        if (mPixelShare == null) updatePowerShareState();
 
         super.refreshState();
     }
@@ -144,7 +151,11 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
     @Override
     public boolean isAvailable() {
         try {
-            // Will throw NPE or some other exception if HAL is either missing or broken.
+            if (mPixelShare != null && (mPowerShare == null
+                    || !mPowerShare.asBinder().isBinderAlive())) {
+                mPowerShare = getPowerShare();
+            }
+            if (mPowerShare == null) return false;
             mPowerShare.isEnabled();
             return true;
         } catch (Exception ex) {
@@ -161,6 +172,10 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
 
     @Override
     public void handleClick(@Nullable Expandable expandable) {
+        if (mPixelShare != null) {
+            mPixelShare.toggle();
+            return;
+        }
         try {
             mPowerShare.setEnabled(!mPowerShare.isEnabled());
             refreshState();
@@ -179,7 +194,8 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
         if (mBatteryController.isPowerSave()) {
             return mContext.getString(R.string.quick_settings_powershare_off_powersave_label);
         } else {
-            if (getBatteryLevel() < getMinBatteryLevel()) {
+            if (mPixelShare != null ? mPixelShare.isBlocked()
+                    : getBatteryLevel() < getMinBatteryLevel()) {
                 return mContext.getString(R.string.quick_settings_powershare_off_low_battery_label);
             }
         }
@@ -190,6 +206,8 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
     @Override
     protected void handleUpdateState(BooleanState state, Object arg) {
         if (!isAvailable()) {
+            state.value = false;
+            state.state = Tile.STATE_UNAVAILABLE;
             return;
         }
 
@@ -206,7 +224,8 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
         }
         state.label = mContext.getString(R.string.quick_settings_powershare_label);
 
-        if (mBatteryController.isPowerSave() || getBatteryLevel() < getMinBatteryLevel()) {
+        if (mPixelShare != null ? mPixelShare.isBlocked() && !state.value
+                : mBatteryController.isPowerSave() || getBatteryLevel() < getMinBatteryLevel()) {
             state.state = Tile.STATE_UNAVAILABLE;
         } else if (!state.value) {
             state.state = Tile.STATE_INACTIVE;
@@ -222,6 +241,16 @@ public class PowerShareTile extends QSTileImpl<BooleanState>
 
     @Override
     public void handleSetListening(boolean listening) {
+    }
+
+    @Override
+    protected void handleDestroy() {
+        if (mPixelShare != null) {
+            mPixelShare.removeListener(mShareChanged);
+        } else if (mPowerShare != null) {
+            mBatteryController.removeCallback(this);
+        }
+        super.handleDestroy();
     }
 
     private synchronized IPowerShare getPowerShare() {

@@ -1173,6 +1173,73 @@ public class ColorDisplayServiceTest {
     }
 
     @Test
+    public void preset_withoutOptIn_preservesDeviceModeAndComposition() {
+        doReturn(true).when(mResourcesSpy).getBoolean(R.bool.config_setColorTransformAccelerated);
+        doReturn(new int[0]).when(mResourcesSpy).getIntArray(R.array.config_rrPixelColorPresets);
+        doReturn(new int[] {ColorDisplayManager.COLOR_MODE_X_REALITY,
+                ColorDisplayManager.COLOR_MODE_NATURAL})
+                .when(mResourcesSpy).getIntArray(R.array.config_availableColorModes);
+        doReturn(new int[] {ColorDisplayManager.COLOR_MODE_X_REALITY})
+                .when(mResourcesSpy).getIntArray(R.array.config_displayCompositionColorModes);
+        doReturn(new int[] {Display.COLOR_MODE_SRGB})
+                .when(mResourcesSpy).getIntArray(R.array.config_displayCompositionColorSpaces);
+        setColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        startService();
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        verify(mDisplayTransformManager).setColorMode(
+                eq(ColorDisplayManager.COLOR_MODE_X_REALITY), any(), any(),
+                eq(Display.COLOR_MODE_SRGB));
+    }
+
+    @Test
+    public void preset_withoutOptIn_staleSettingFallsBackToStock() {
+        doReturn(new int[0]).when(mResourcesSpy).getIntArray(R.array.config_rrPixelColorPresets);
+        doReturn(new int[] {ColorDisplayManager.COLOR_MODE_NATURAL})
+                .when(mResourcesSpy).getIntArray(R.array.config_availableColorModes);
+        System.putIntForUser(mContext.getContentResolver(), System.DISPLAY_COLOR_MODE,
+                ColorDisplayManager.COLOR_MODE_CINEMA, mUserId);
+        startService();
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_NATURAL);
+    }
+
+    @Test
+    public void preset_persistsAndUsesNaturalComposition() {
+        doReturn(true).when(mResourcesSpy).getBoolean(R.bool.config_setColorTransformAccelerated);
+        org.junit.Assume.assumeTrue(ColorDisplayManager.supportsColorPresets(mContext));
+        doReturn(new int[] {ColorDisplayManager.COLOR_MODE_NATURAL})
+                .when(mResourcesSpy).getIntArray(R.array.config_displayCompositionColorModes);
+        doReturn(new int[] {Display.COLOR_MODE_SRGB})
+                .when(mResourcesSpy).getIntArray(R.array.config_displayCompositionColorSpaces);
+        setColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        startService();
+        assertUserColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_X_REALITY);
+        verify(mDisplayTransformManager).setColorMode(
+                eq(ColorDisplayManager.COLOR_MODE_X_REALITY), any(), any(),
+                eq(Display.COLOR_MODE_SRGB));
+    }
+
+    @Test
+    public void preset_inversionWithoutOverride_preservesSelection() {
+        doReturn(true).when(mResourcesSpy).getBoolean(R.bool.config_setColorTransformAccelerated);
+        org.junit.Assume.assumeTrue(ColorDisplayManager.supportsColorPresets(mContext));
+        doReturn(-1).when(mResourcesSpy).getInteger(R.integer.config_accessibilityColorMode);
+        setColorMode(ColorDisplayManager.COLOR_MODE_CINEMA);
+        setAccessibilityColorInversion(true);
+        startService();
+        assertUserColorMode(ColorDisplayManager.COLOR_MODE_CINEMA);
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_NATURAL);
+        setAccessibilityColorInversion(false);
+        assertActiveColorMode(ColorDisplayManager.COLOR_MODE_CINEMA);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void preset_withoutAcceleration_rejected() {
+        doReturn(false).when(mResourcesSpy).getBoolean(R.bool.config_setColorTransformAccelerated);
+        setColorMode(ColorDisplayManager.COLOR_MODE_READING);
+    }
+
+    @Test
     public void getColorMode_noAvailableModes_returnsNotSet() {
         doReturn(new int[] {}).when(mResourcesSpy).getIntArray(R.array.config_availableColorModes);
         startService();

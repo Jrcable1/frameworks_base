@@ -26,6 +26,7 @@ import android.annotation.SystemService;
 import android.annotation.TestApi;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.res.Resources;
 import android.metrics.LogMaker;
 import android.os.IBinder;
 import android.os.RemoteException;
@@ -37,6 +38,7 @@ import com.android.internal.R;
 import com.android.internal.logging.MetricsLogger;
 import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
 
+import com.android.internal.util.RrPixelDevice;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.time.LocalTime;
@@ -131,7 +133,9 @@ public final class ColorDisplayManager {
      * @hide
      */
     @Retention(RetentionPolicy.SOURCE)
-    @IntDef({COLOR_MODE_NATURAL, COLOR_MODE_BOOSTED, COLOR_MODE_SATURATED, COLOR_MODE_AUTOMATIC})
+    @IntDef({COLOR_MODE_NATURAL, COLOR_MODE_BOOSTED, COLOR_MODE_SATURATED, COLOR_MODE_AUTOMATIC,
+            COLOR_MODE_X_REALITY, COLOR_MODE_TRILUMINOUS_PRO, COLOR_MODE_VIVID,
+            COLOR_MODE_CINEMA, COLOR_MODE_READING})
     public @interface ColorMode {}
 
     /**
@@ -162,6 +166,46 @@ public final class ColorDisplayManager {
      * @see #setColorMode(int)
      */
     public static final int COLOR_MODE_AUTOMATIC = 3;
+
+    // Persistent framework IDs. Never pass these through as hardware render intents.
+    /** @hide */
+    public static final int COLOR_MODE_X_REALITY = 64;
+    /** @hide */
+    public static final int COLOR_MODE_TRILUMINOUS_PRO = 65;
+    /** @hide */
+    public static final int COLOR_MODE_VIVID = 66;
+    /** @hide */
+    public static final int COLOR_MODE_CINEMA = 67;
+    /** @hide */
+    public static final int COLOR_MODE_READING = 68;
+
+    /** @hide */
+    public static boolean isColorPreset(int mode) {
+        return mode >= COLOR_MODE_X_REALITY && mode <= COLOR_MODE_READING;
+    }
+
+    /** Presets use the managed Natural pipeline in linear light.
+     * @hide
+     */
+    public static boolean supportsColorPresets(Context context) {
+        return supportsPixelColorPresets(context.getResources());
+    }
+
+    /** @hide */
+    public static boolean supportsPixelColorPresets(Resources res) {
+        if (!RrPixelDevice.isPixel()
+                || !res.getBoolean(R.bool.config_setColorTransformAccelerated)
+                || res.getIntArray(R.array.config_rrPixelColorPresets).length
+                        != (COLOR_MODE_READING - COLOR_MODE_X_REALITY + 1) * 7) {
+            return false;
+        }
+        for (int mode : res.getIntArray(R.array.config_availableColorModes)) {
+            if (mode == COLOR_MODE_NATURAL) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /**
      * Display color mode range reserved for vendor customizations by the RenderIntent definition in
@@ -366,7 +410,8 @@ public final class ColorDisplayManager {
         return mode == ColorDisplayManager.COLOR_MODE_NATURAL
                 || mode == ColorDisplayManager.COLOR_MODE_BOOSTED
                 || mode == ColorDisplayManager.COLOR_MODE_SATURATED
-                || mode == ColorDisplayManager.COLOR_MODE_AUTOMATIC;
+                || mode == ColorDisplayManager.COLOR_MODE_AUTOMATIC
+                || (isColorPreset(mode) && supportsPixelColorPresets(Resources.getSystem()));
     }
 
     /**

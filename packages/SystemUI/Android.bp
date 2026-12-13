@@ -433,7 +433,10 @@ android_library {
         "res-product",
         "res-keyguard",
         "res",
-    ],
+    ] + select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": ["res-rr-pixel"],
+        default: [],
+    }),
     static_libs: [
         "SystemUISharedLib",
         "SystemUICustomizationLib",
@@ -494,6 +497,22 @@ java_defaults {
 
 android_library {
     name: "SystemUI-core",
+    exclude_srcs: select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": [
+            "src/rr-stock/com/android/systemui/power/PowerUI.java",
+            "src/rr-stock/com/android/systemui/qs/tiles/PowerShareTile.java",
+            "src/rr-stock/com/android/systemui/statusbar/phone/PhoneStatusBarPolicy.java",
+            "src/rr-stock/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconInteractor.kt",
+        ],
+        default: [
+            "src/com/android/systemui/power/PixelBatteryShare.java",
+            "src/com/android/systemui/power/PowerUI.java",
+            "src/com/android/systemui/qs/tiles/PowerShareTile.java",
+            "src/com/android/systemui/statusbar/phone/PhoneStatusBarPolicy.java",
+            "src/com/android/systemui/statusbar/phone/PixelImsIndicators.java",
+            "src/com/android/systemui/statusbar/pipeline/mobile/domain/interactor/MobileIconInteractor.kt",
+        ],
+    }),
     srcs: [
         "src/**/*.kt",
         "src/**/*.java",

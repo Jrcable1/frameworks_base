@@ -22,6 +22,10 @@ package {
 
 android_test {
     name: "FrameworksServicesTests",
+    exclude_srcs: select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": [],
+        default: ["src/com/android/server/Smart5gPolicyTest.java"],
+    }),
     defaults: [
         "FrameworksServicesTests-jni-defaults",
     ],

@@ -116,6 +116,16 @@ class HighBrightnessModeController {
     private int mWidth;
     private int mHeight;
     private float mAmbientLux;
+    private final PixelAutoHbmSettings mPixelHbm;
+    private boolean mHasFreshLux;
+    private final Runnable mRecheckSunlight = this::updateSunlightRange;
+
+    private void cancelSunlightTimer() {
+        mHasFreshLux = false;
+        mHandler.removeCallbacks(mRecheckSunlight);
+        mPixelHbm.policy.cancel();
+    }
+
     private int mDisplayStatsId;
     private int mHbmStatsState = FrameworkStatsLog.DISPLAY_HBM_STATE_CHANGED__STATE__HBM_OFF;
     private final boolean mHbmControllerIsEnabled;
@@ -160,6 +170,7 @@ class HighBrightnessModeController {
         mHbmChangeCallback = hbmChangeCallback;
         mHighBrightnessModeMetadata = hbmMetadata;
         mSettingsObserver = new SettingsObserver(mHandler);
+        mPixelHbm = new PixelAutoHbmSettings(context, handler, mRecheckSunlight);
         mRecalcRunnable = this::recalculateTimeAllowance;
         mHdrListener = new HdrListener();
 
@@ -183,6 +194,7 @@ class HighBrightnessModeController {
         if (DEBUG) {
             Slog.d(TAG, "setAutoBrightnessEnabled( " + isEnabled + " )");
         }
+        cancelSunlightTimer();
         mIsAutoBrightnessEnabled = isEnabled;
         mIsInAllowedAmbientRange = false; // reset when auto-brightness switches
         recalculateTimeAllowance();
@@ -235,9 +247,17 @@ class HighBrightnessModeController {
             return;
         }
 
-        final boolean isHighLux = (ambientLux >= mHbmData.minimumLux);
-        Slog.d(TAG, "onAmbientLuxChange: " + ambientLux + "/" + mHbmData.minimumLux
-                + ", IsHighLux: " + isHighLux);
+        mHasFreshLux = true;
+        updateSunlightRange();
+    }
+
+    private void updateSunlightRange() {
+        mHandler.removeCallbacks(mRecheckSunlight);
+        if (!mHasFreshLux || !mIsAutoBrightnessEnabled || !hbmControllerEnabled()) return;
+        PixelAutoHbmPolicy policy = mPixelHbm.policy;
+        boolean isHighLux = policy.evaluate(mClock.uptimeMillis(), mAmbientLux,
+                mHbmData.minimumLux, mIsInAllowedAmbientRange);
+        if (policy.deadline >= 0) mHandler.postAtTime(mRecheckSunlight, policy.deadline);
         if (isHighLux != mIsInAllowedAmbientRange) {
             mIsInAllowedAmbientRange = isHighLux;
             recalculateTimeAllowance();
@@ -296,6 +316,8 @@ class HighBrightnessModeController {
     }
 
     void stop() {
+        cancelSunlightTimer();
+        mPixelHbm.stop();
         registerHdrListener(null /*displayToken*/);
         mSettingsObserver.stopObserving();
     }
@@ -306,6 +328,9 @@ class HighBrightnessModeController {
 
     void resetHbmData(int width, int height, IBinder displayToken, String displayUniqueId,
             HighBrightnessModeData hbmData, HdrBrightnessDeviceConfig hdrBrightnessCfg) {
+        cancelSunlightTimer();
+        if (mPixelHbm.policy.enabled) mIsInAllowedAmbientRange = false;
+        mPixelHbm.stop();
         mWidth = width;
         mHeight = height;
         mHbmData = hbmData;
@@ -315,6 +340,8 @@ class HighBrightnessModeController {
         unregisterHdrListener();
         mSettingsObserver.stopObserving();
         if (hbmControllerEnabled()) {
+            mPixelHbm.start(displayUniqueId);
+            if (mPixelHbm.policy.enabled) mIsInAllowedAmbientRange = false;
             registerHdrListener(displayToken);
             recalculateTimeAllowance();
             if (!mHbmData.allowInLowPowerMode) {
@@ -335,6 +362,16 @@ class HighBrightnessModeController {
 
     private void dumpLocal(PrintWriter pw) {
         pw.println("HighBrightnessModeController:");
+        if (hbmControllerEnabled()) {
+            PixelAutoHbmPolicy p = mPixelHbm.policy;
+            pw.println("  RRPixelAutoHbm enabled=" + p.enabled + " auto=" + mIsAutoBrightnessEnabled
+                    + " fresh=" + mHasFreshLux + " lux=" + mAmbientLux
+                    + " floor=" + mHbmData.minimumLux + " threshold=" + p.threshold
+                    + " startMs=" + p.startMs + " stopMs=" + p.stopMs
+                    + " deadlineUptime=" + p.deadline + " eligible=" + mIsInAllowedAmbientRange
+                    + " mode=" + BrightnessInfo.hbmToString(mHbmMode)
+                    + " brightness=" + mBrightness + " transition=" + mHbmData.transitionPoint);
+        }
         pw.println("  mHbmControllerIsEnabled=" + mHbmControllerIsEnabled);
         pw.println("  mBrightness=" + mBrightness);
         pw.println("  mUnthrottledBrightness=" + mUnthrottledBrightness);

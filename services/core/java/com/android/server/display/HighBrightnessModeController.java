@@ -170,7 +170,8 @@ class HighBrightnessModeController {
         mHbmChangeCallback = hbmChangeCallback;
         mHighBrightnessModeMetadata = hbmMetadata;
         mSettingsObserver = new SettingsObserver(mHandler);
-        mPixelHbm = new PixelAutoHbmSettings(context, handler, mRecheckSunlight);
+        mPixelHbm = new PixelAutoHbmSettings(context, handler, mRecheckSunlight,
+                () -> mHasFreshLux && mIsAutoBrightnessEnabled ? mAmbientLux : Float.NaN);
         mRecalcRunnable = this::recalculateTimeAllowance;
         mHdrListener = new HdrListener();
 

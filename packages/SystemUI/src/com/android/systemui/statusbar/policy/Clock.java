@@ -570,7 +570,8 @@ public class Clock extends TextView implements
         if (mRrStyle == 0 || time == null || time.length() == 0) return time;
         final int accent = rrAccent();
         final SpannableStringBuilder text = new SpannableStringBuilder(time);
-        int colon = TextUtils.indexOf(time, ':');
+        int colon = this instanceof CameraClock ? CameraClock.separator(time)
+                : TextUtils.indexOf(time, ':');
         if (colon < 0) colon = TextUtils.indexOf(time, '.');
         switch (mRrStyle) {
             case RR_STYLE_SPLIT:
@@ -760,11 +761,12 @@ public class Clock extends TextView implements
         }
     }
 
-    final Calendar cameraTime() { return mCalendar; }
-
-    final boolean cameraIs24Hour() {
-        return DateFormat.is24HourFormat(getContext(), mCurrentUserId);
-    }
+    // Use the same formatted, spanned clock text for every placement. Mark the actual
+    // time separator before adding the date so punctuation in custom dates stays intact.
+    final boolean cameraPulse() { return mRrStyle == RR_STYLE_PULSE; }
+    final boolean cameraPeriod() { return mPeriodHourMinuteSeparator; }
+    final boolean cameraEmber() { return mRrStyle == RR_STYLE_EMBER; }
+    final float cameraGlitch() { return mRrStyle == RR_STYLE_GLITCH ? mGlitch : 0f; }
 
     private CharSequence getSmallTime() {
         Context context = getContext();
@@ -851,6 +853,19 @@ public class Clock extends TextView implements
         }
 
         SpannableStringBuilder formatted = new SpannableStringBuilder(result);
+        if (this instanceof CameraClock) {
+            int offset = dateString != null && mClockDatePosition == STYLE_DATE_LEFT
+                    ? dateResult.length() + 1 : 0;
+            for (int i = 1; i + 1 < timeResult.length(); i++) {
+                if (Character.isDigit(timeResult.charAt(i - 1))
+                        && !Character.isDigit(timeResult.charAt(i))
+                        && Character.isDigit(timeResult.charAt(i + 1))) {
+                    formatted.setSpan(new CameraClock.Separator(), offset + i, offset + i + 1,
+                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    break;
+                }
+            }
+        }
 
         if (mClockDateDisplay != CLOCK_DATE_DISPLAY_NORMAL) {
             if (dateString != null) {

@@ -20,6 +20,10 @@ public final class CameraClockGeometry {
     public static final int OFF = 0;
     public static final int ABOVE = 1;
     public static final int SPLIT = 2;
+    public static final int CURVE = 3;
+    public final boolean curveSides;
+    public final int curveHeight;
+    public final float holeCenterY;
 
     public final int center;
     public final int gap;
@@ -34,7 +38,10 @@ public final class CameraClockGeometry {
 
     private CameraClockGeometry(int center, int gap, int reserve, int aboveReserve,
             int top, int bar,
-            float aboveSize, float splitSize) {
+            float aboveSize, float splitSize, int curveHeight, float holeCenterY) {
+        this.curveHeight = curveHeight;
+        curveSides = curveHeight > 0 && top == 0;
+        this.holeCenterY = holeCenterY;
         this.center = center;
         this.gap = gap;
         this.reserve = reserve;
@@ -48,6 +55,7 @@ public final class CameraClockGeometry {
     }
 
     public int resolve(int requested) {
+        if (requested == CURVE) return curveHeight > 0 ? CURVE : OFF;
         if (requested == ABOVE && above) return ABOVE;
         return split && (requested == SPLIT || requested == ABOVE) ? SPLIT : OFF;
     }
@@ -109,8 +117,25 @@ public final class CameraClockGeometry {
             if (size <= minimum || (aboveSize > 0 && splitSize > 0)) break;
             size = Math.max(minimum, size - Math.max(1f, dp));
         }
+        // The path represents the lens. The vendor safety box often extends to y=0.
+        // Allow clearance for off-by-a-few-pixels lens alignment and antialiasing.
+        float radius = Math.max(shape.width(), shape.height()) / 2f;
+        float clearance = shape.exactCenterY() - radius
+                - Math.abs(shape.exactCenterX() - center) - dp;
+        boolean roundHole = shape.top > 0 && shape.bottom <= barHeight
+                && shape.width() <= 42 * dp && shape.width() <= width / 8f
+                && Math.abs(shape.width() - shape.height()) <= 0.2f * radius
+                && clearance >= minimum + 2 * margin;
+        // A teardrop reaches the edge. Bend two runs outside its safety rectangle.
+        boolean narrowDrop = shape.top == 0 && shape.width() <= 48 * dp
+                && shape.width() <= width * 0.15f && box.width() <= width * 0.18f
+                && shape.width() <= shape.height() * 2 && splitSize > 0;
+        int curveHeight = roundHole && aboveSize > 0 ? (int) clearance : 0;
+        if (narrowDrop && barHeight * 0.72f >= minimum + 2 * margin) {
+            curveHeight = Math.round(barHeight * 0.72f);
+        }
         return new CameraClockGeometry(center, gap, reserve, aboveReserve, top, barHeight,
-                aboveSize, splitSize);
+                aboveSize, splitSize, curveHeight, shape.exactCenterY());
     }
 
     static boolean centered(int width, int left, int right, float density) {

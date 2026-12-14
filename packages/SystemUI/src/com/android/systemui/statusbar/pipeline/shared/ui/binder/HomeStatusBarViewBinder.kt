@@ -124,6 +124,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         val notificationIconsArea = view.requireViewById<View>(R.id.notificationIcons)
         val batteryView = view.findViewById<View>(R.id.battery_composable_view)
 
+        val cameraPaddingInit = cameraClock?.capturePadding()
         val leftPaddingInit = leftClock.capturePadding()
         val centerPaddingInit = centerClock?.capturePadding()
         val rightPaddingInit = rightClock?.capturePadding()
@@ -460,8 +461,9 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                                 applyClockChip(
                                     context = context,
                                     chipStyle = state.chipStyle,
-                                    // Camera positions only draw digits in the measured space.
-                                    activeClock = if (cameraActive) null else activeClock,
+                                    activeClock = activeClock,
+                                    cameraClock = cameraClock,
+                                    cameraPaddingInit = cameraPaddingInit,
                                     leftClock = leftClock,
                                     centerClock = centerClock,
                                     rightClock = rightClock,
@@ -662,6 +664,8 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         context: Context,
         chipStyle: Int,
         activeClock: Clock?,
+        cameraClock: CameraClock?,
+        cameraPaddingInit: Padding?,
         leftClock: Clock,
         centerClock: Clock?,
         rightClock: Clock?,
@@ -738,6 +742,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         }
 
         // Always reset first so the previous active clock loses chip when position changes
+        reset(cameraClock, cameraPaddingInit)
         reset(leftClock, leftPaddingInit)
         reset(centerClock, centerPaddingInit)
         reset(rightClock, rightPaddingInit)

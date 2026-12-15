@@ -80,29 +80,13 @@ public final class CameraClock extends Clock implements ViewTreeObserver.OnPreDr
     private int density;
     private boolean watching;
 
-    // Yield immediately, but ignore short gaps between Island frames or activities.
-    private static final long ISLAND_RELEASE_DELAY_MS = 250L;
-    private boolean yieldedToIsland;
-    private boolean releasePending;
-    private final Runnable releaseIsland = () -> {
-        releasePending = false;
-        if (!watching || (island != null && island.occupiesCamera())) return;
-        yieldedToIsland = false;
-        bar.invalidate();
-    };
+    private boolean waitingForIsland;
 
-    private boolean islandOwnsCamera() {
-        if (island != null && island.occupiesCamera()) {
-            yieldedToIsland = true;
-            if (releasePending) {
-                bar.removeCallbacks(releaseIsland);
-                releasePending = false;
-            }
-        } else if (yieldedToIsland && !releasePending) {
-            releasePending = bar.postDelayed(releaseIsland, ISLAND_RELEASE_DELAY_MS);
-            if (!releasePending) yieldedToIsland = false;
-        }
-        return yieldedToIsland;
+    private void onCameraReleased() {
+        if (!watching || !waitingForIsland) return;
+        waitingForIsland = false;
+        bar.getViewTreeObserver().addOnPreDrawListener(this);
+        bar.postInvalidateOnAnimation();
     }
 
     public CameraClock(Context context, AttributeSet attrs) {
@@ -132,11 +116,13 @@ public final class CameraClock extends Clock implements ViewTreeObserver.OnPreDr
 
     private void stopWatching() {
         if (watching) {
-            bar.getViewTreeObserver().removeOnPreDrawListener(this);
             watching = false;
-            bar.removeCallbacks(releaseIsland);
-            releasePending = false;
-            yieldedToIsland = false;
+            if (waitingForIsland) {
+                island.setCameraReleaseListener(null);
+                waitingForIsland = false;
+            } else {
+                bar.getViewTreeObserver().removeOnPreDrawListener(this);
+            }
             bar.reserveCameraClock(0);
         }
         strip = null;
@@ -153,10 +139,13 @@ public final class CameraClock extends Clock implements ViewTreeObserver.OnPreDr
     }
 
     @Override public boolean onPreDraw() {
-        if (!watching) return true;
-        // Once the fallback is active, leave the bar alone until the Island lets go.
-        // Re-read the latest cutout, rotation and font metrics on the first free frame.
-        if (islandOwnsCamera()) {
+        if (!watching || waitingForIsland) return true;
+        // Suspend even when already in fallback. Track changes and bubble promotions
+        // should not run clock placement on every frame of an ongoing activity.
+        if (island != null && island.occupiesCamera()) {
+            waitingForIsland = true;
+            bar.getViewTreeObserver().removeOnPreDrawListener(this);
+            island.setCameraReleaseListener(this::onCameraReleased);
             if (mode == 0) return true;
             mode = 0;
             bar.reserveCameraClock(0);

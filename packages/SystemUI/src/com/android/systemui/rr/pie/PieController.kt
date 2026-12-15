@@ -7,6 +7,7 @@ package com.android.systemui.rr.pie
 
 import android.app.StatusBarManager
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.ActivityTaskManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -52,6 +53,7 @@ import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.res.R
+import com.android.systemui.shared.system.ActivityManagerWrapper
 import com.android.systemui.shared.system.InputChannelCompat
 import com.android.systemui.shared.system.InputMonitorCompat
 import com.android.systemui.statusbar.policy.FlashlightController
@@ -333,7 +335,9 @@ constructor(
                 val pkg = task.baseIntent?.component?.packageName
                     ?: task.baseActivity?.packageName ?: continue
                 if (pkg == context.packageName || pkg == home || !seen.add(pkg)) continue
-                result[RECENT_PREFIX + task.taskId] = loadAppIcon(userContext, pkg, pack)
+                // Keep the launcher target in case the task disappears during the gesture.
+                result["$RECENT_PREFIX$userId:${task.taskId}:$pkg"] =
+                    loadAppIcon(userContext, pkg, pack)
                 if (result.size >= limit) break
             }
         } catch (error: Exception) {
@@ -391,25 +395,53 @@ constructor(
         if (run && slice != null && enabled && !keyguardStateController.isShowing) run(slice)
     }
 
+    private fun launchPackage(pkg: String) {
+        val userContext = currentUserContext() ?: return
+        val intent = runCatching {
+            userContext.packageManager.getLaunchIntentForPackage(pkg)
+        }.getOrNull() ?: return
+        activityStarter.postStartActivityDismissingKeyguard(
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), 0
+        )
+    }
+
+    private fun launchRecent(slice: String) {
+        val parts = slice.removePrefix(RECENT_PREFIX).split(':', limit = 3)
+        if (parts.size != 3 || parts[2].isBlank()) return
+        val userId = parts[0].toIntOrNull() ?: return
+        val taskId = parts[1].toIntOrNull() ?: return
+        if (taskId < 0 || userId != ActivityManager.getCurrentUser()) return
+
+        // Recents can restore a task whose activities are no longer running.
+        // The binder call is synchronous, so keep it off the input thread.
+        appExecutor.execute {
+            if (ActivityManager.getCurrentUser() != userId) return@execute
+            val tasks = ActivityManagerWrapper.getInstance()
+            // Match Spin Recents: selecting the foreground task just closes Pie.
+            val top = runCatching { tasks.getRunningTask() }.getOrNull()
+            if (top?.taskId == taskId && top.isVisible) return@execute
+            val options = ActivityOptions.makeBasic().apply {
+                launchDisplayId = Display.DEFAULT_DISPLAY
+            }
+            if (!tasks.startActivityFromRecents(taskId, options)) {
+                Log.w(TAG, "Could not restore Pie task $taskId, trying launcher intent")
+                handler.post {
+                    if (enabled && !keyguardStateController.isShowing &&
+                        ActivityManager.getCurrentUser() == userId) {
+                        launchPackage(parts[2])
+                    }
+                }
+            }
+        }
+    }
+
     private fun run(slice: String) {
         if (slice.startsWith(RECENT_PREFIX)) {
-            val taskId = slice.removePrefix(RECENT_PREFIX).toIntOrNull() ?: return
-            try {
-                context.getSystemService(ActivityManager::class.java).moveTaskToFront(taskId, 0)
-            } catch (error: Exception) {
-                Log.w(TAG, "Unable to return to recent task $taskId", error)
-            }
+            launchRecent(slice)
             return
         }
         if (slice.startsWith(APP_PREFIX)) {
-            val pkg = slice.removePrefix(APP_PREFIX)
-            val userContext = currentUserContext() ?: return
-            val intent = runCatching {
-                userContext.packageManager.getLaunchIntentForPackage(pkg)
-            }.getOrNull() ?: return
-            activityStarter.postStartActivityDismissingKeyguard(
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), 0
-            )
+            launchPackage(slice.removePrefix(APP_PREFIX))
             return
         }
         when (slice) {

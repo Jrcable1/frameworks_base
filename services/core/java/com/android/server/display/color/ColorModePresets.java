@@ -26,6 +26,23 @@ final class ColorModePresets {
                 values[i + 4], values[i + 5], values[i + 6]);
     }
 
+    // PixelParts range, composed with the active profile instead of replacing its
+    // SurfaceFlinger saturation factor. A neutral adjustment removes only this layer.
+    static float[] saturationMatrix(int percent) {
+        if (percent == 100) return null;
+        final float s = Math.max(0, Math.min(200, percent)) / 100f;
+        final float r = (1f - s) * 0.213f;
+        final float g = (1f - s) * 0.715f;
+        final float b = (1f - s) * 0.072f;
+        // Column-major RGB transform, preserving neutral grays and the affine row.
+        return new float[] {
+                r + s, r, r, 0f,
+                g, g + s, g, 0f,
+                b, b, b + s, 0f,
+                0f, 0f, 0f, 1f
+        };
+    }
+
     private static double linear(int code) {
         return Math.pow(code / 255.0, 2.2);
     }

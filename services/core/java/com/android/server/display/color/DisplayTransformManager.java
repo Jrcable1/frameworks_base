@@ -55,6 +55,9 @@ public class DisplayTransformManager {
      * Color transform level used by display white balance to adjust the display's white point.
      */
     public static final int LEVEL_COLOR_MATRIX_DISPLAY_WHITE_BALANCE = 125;
+
+    // Separate from the framework grayscale controller and the selected color profile.
+    static final int LEVEL_COLOR_MATRIX_PIXEL_SATURATION = 140;
     /**
      * Color transform level used to adjust the color saturation of the display.
      */

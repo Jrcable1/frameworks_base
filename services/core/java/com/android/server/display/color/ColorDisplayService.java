@@ -83,6 +83,7 @@ import com.android.internal.R;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.annotations.WeaklyReferencedCallback;
 import com.android.internal.util.DumpUtils;
+import com.android.internal.util.RrPixelDevice;
 import com.android.server.DisplayThread;
 import com.android.server.LocalServices;
 import com.android.server.SystemService;
@@ -190,6 +191,9 @@ public final class ColorDisplayService extends SystemService {
     final Handler mHandler;
 
     private final AppSaturationController mAppSaturationController = new AppSaturationController();
+
+    private static final String PIXEL_SATURATION = "rr_pixel_saturation";
+    private boolean mPixelSaturationEnabled;
 
     private int mCurrentUser = UserHandle.USER_NULL;
     private ContentObserver mUserSetupObserver;
@@ -438,6 +442,9 @@ public final class ColorDisplayService extends SystemService {
                     final String setting = uri == null ? null : uri.getLastPathSegment();
                     if (setting != null) {
                         switch (setting) {
+                            case PIXEL_SATURATION:
+                                updatePixelSaturation();
+                                break;
                             case Secure.NIGHT_DISPLAY_ACTIVATED:
                                 final boolean activated = mNightDisplayTintController
                                         .isActivatedSetting();
@@ -517,6 +524,14 @@ public final class ColorDisplayService extends SystemService {
         // Listen for external changes to any of the settings.
         createContentObserver();
         final ContentResolver cr = getContext().getContentResolver();
+        mPixelSaturationEnabled = RrPixelDevice.isPixel()
+                && getContext().getPackageManager().hasSystemFeature(
+                        "org.resurrectedremix.feature.PIXEL_SATURATION");
+        if (mPixelSaturationEnabled) {
+            cr.registerContentObserver(Secure.getUriFor(PIXEL_SATURATION), false,
+                    mContentObserver, mCurrentUser);
+            updatePixelSaturation();
+        }
         cr.registerContentObserver(Secure.getUriFor(Secure.NIGHT_DISPLAY_ACTIVATED),
                 false /* notifyForDescendants */, mContentObserver, mCurrentUser);
         cr.registerContentObserver(Secure.getUriFor(Secure.NIGHT_DISPLAY_COLOR_TEMPERATURE),
@@ -646,8 +661,22 @@ public final class ColorDisplayService extends SystemService {
 
     }
 
+    private void updatePixelSaturation() {
+        if (!mPixelSaturationEnabled) return;
+        final int level = Secure.getIntForUser(getContext().getContentResolver(),
+                PIXEL_SATURATION, 100, mCurrentUser);
+        getLocalService(DisplayTransformManager.class).setColorMatrix(
+                DisplayTransformManager.LEVEL_COLOR_MATRIX_PIXEL_SATURATION,
+                ColorModePresets.saturationMatrix(level));
+    }
+
     private void tearDown() {
         Slog.d(TAG, "tearDown: currentUser=" + mCurrentUser);
+        if (mPixelSaturationEnabled) {
+            mPixelSaturationEnabled = false;
+            getLocalService(DisplayTransformManager.class).setColorMatrix(
+                    DisplayTransformManager.LEVEL_COLOR_MATRIX_PIXEL_SATURATION, null);
+        }
         if (ColorDisplayManager.supportsColorPresets(getContext())) {
             getLocalService(DisplayTransformManager.class).setColorMatrix(
                     DisplayTransformManager.LEVEL_COLOR_MATRIX_PRESET, null);

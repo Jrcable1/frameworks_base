@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.android.systemui.rr.portal
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.service.quicksettings.Tile.STATE_ACTIVE
-import android.service.quicksettings.Tile.STATE_INACTIVE
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +30,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -39,63 +46,104 @@ import com.android.systemui.qs.panels.shared.model.*
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.*
 import com.android.systemui.res.R
 import com.android.systemui.rr.RrTextColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** Use the QS material and dimensions without creating a panel, a tile or a motion engine. */
+/** Keep custom QS text when readable, including on translucent or accented fills. */
+private fun Color.readableOn(surface: Color): Color {
+    val bg = surface.luminance()
+    val fg = compositeOver(surface).luminance()
+    if ((maxOf(bg, fg) + .05f) >= 4.5f * (minOf(bg, fg) + .05f)) return this
+    return if (bg > .179f) Color.Black else Color.White
+}
+
+/** Field, history and matches share the selected QS active material. */
 @Composable
-private fun PortalSurface(active: Boolean, content: @Composable (TileLook, TileColors) -> Unit) {
+private fun PortalSurface(content: @Composable (TileLook, TileColors) -> Unit) {
     val look = tileLook(tileShapeStyle())
     val paint = tilePaintStyle()
     val tweaks = LocalQsTweaks.current
     val glass = LocalQsGlass.current
     val tune = LocalQsGlassTune.current
     val tone = tweaks.accent?.let { Color(it) }
-    val state = if (active) STATE_ACTIVE else STATE_INACTIVE
     val scheme = MaterialTheme.colorScheme
-    val stock = if (active) {
-        TileColors(scheme.primary, scheme.primary, scheme.onPrimary, scheme.onPrimary, scheme.onPrimary)
-    } else {
-        TileColors(scheme.surfaceContainerHigh, scheme.surfaceContainerHigh, scheme.onSurface,
-            scheme.onSurfaceVariant, scheme.onSurface)
-    }
-    val base = (styledTileColors(paint, state, false, tone) ?: stock)
-        .withFills(tweaks, state, tone, false, false)
-        .withBacking(tweaks.iconBacking, active, tone)
-    val colors = if (active && paint == QsStyle.ORIGIN) base else base.glassy(glass, active, tune)
-    val radius = if (active) look.activeRadius else look.inactiveRadius
+    val stock = TileColors(scheme.primary, scheme.primary, scheme.onPrimary,
+        scheme.onPrimary, scheme.onPrimary)
+    val base = (styledTileColors(paint, STATE_ACTIVE, false, tone) ?: stock)
+        .withFills(tweaks, STATE_ACTIVE, tone, false, false)
+        .withBacking(tweaks.iconBacking, true, tone)
+    val colors = if (paint == QsStyle.ORIGIN) base else base.glassy(glass, true, tune)
+    val radius = look.activeRadius
     val shape = RoundedCornerShape(radius)
-    val custom = if (active) tweaks.onFill != null else tweaks.offFill != null
-    val outline = if (active) tweaks.onFill == QsOnFill.OUTLINE else tweaks.offFill == QsOffFill.OUTLINE
+    val custom = tweaks.onFill != null
     val glow = tweaks.glow
     val outer = when {
-        glow != null -> Modifier.tweakGlow(active, radius, glow, tone)
+        glow != null -> Modifier.tweakGlow(true, radius, glow, tone)
         custom -> Modifier
-        paint == QsStyle.NEON -> Modifier.neonGlow(active, radius, tone)
-        paint == QsStyle.GLASS -> Modifier.glassGlow(active, radius, tone)
+        paint == QsStyle.NEON -> Modifier.neonGlow(true, radius, tone)
+        paint == QsStyle.GLASS -> Modifier.glassGlow(true, radius, tone)
         else -> Modifier
     }
     val trim = when {
-        outline -> Modifier.styleOutline(active, shape, scheme.outline, 1.dp, tone)
-        active && tweaks.onFill == QsOnFill.GRADIENT ->
+        tweaks.onFill == QsOnFill.OUTLINE ->
+            Modifier.styleOutline(true, shape, Color.Transparent, 1.5.dp, tone)
+        tweaks.onFill == QsOnFill.GRADIENT ->
             Modifier.remixFill(true, glassAlphas(glass, tune)?.first ?: 1f, tone)
         custom -> Modifier
         paint == QsStyle.REMIX ->
-            Modifier.remixFill(active, glassAlphas(glass, tune)?.first ?: 1f, tone)
-        paint == QsStyle.GLASS -> Modifier.glassBorder(active, shape, tone)
+            Modifier.remixFill(true, glassAlphas(glass, tune)?.first ?: 1f, tone)
+        paint == QsStyle.GLASS && glass != QsGlass.LIQUID -> Modifier.glassBorder(true, shape, tone)
         paint == QsStyle.NEON || paint == QsStyle.BLUEPRINT ->
-            Modifier.styleOutline(active, shape, scheme.outline, 1.dp, tone)
-        paint == QsStyle.SOFT && tweaks.depth != QsTileDepth.FLAT -> Modifier.softInset(active, shape)
+            Modifier.styleOutline(true, shape, scheme.outline,
+                if (paint == QsStyle.NEON) 1.5.dp else 1.dp, tone)
+        paint == QsStyle.SOFT && tweaks.depth != QsTileDepth.FLAT -> Modifier.softInset(true, shape)
         else -> Modifier
     }
-    // Transparent tile looks normally sit on the shade. Supply a local backing over arbitrary apps.
-    val backing = if (glass == QsGlass.SOLID) 1f else if (active) .72f else .84f
+    val backing = scheme.surface.copy(alpha = if (glass == QsGlass.SOLID) 1f else .72f)
+    val surface = colors.background.compositeOver(backing.compositeOver(Color.DarkGray))
+    val primary = RrTextColors.qsLabel(colors.label).readableOn(surface)
+    val secondary = RrTextColors.qsLabel(colors.secondaryLabel, secondary = true).readableOn(surface)
     val rim = if (glass == QsGlass.LIQUID) {
         Modifier.border(1.dp, Color.White.copy(alpha = .22f), shape)
             .then(if (tune.sheen) Modifier.liquidSheen(shape) else Modifier)
     } else Modifier
     Box(Modifier.fillMaxWidth().then(outer).clip(shape)
-        .background(scheme.surface.copy(alpha = backing))
+        .background(backing)
         .background(colors.background).then(trim).then(rim)) {
-        content(look, colors)
+        content(look, colors.copy(label = primary, secondaryLabel = secondary))
+    }
+}
+
+/** LazyColumn owns each icon request. A new result never inherits the previous row's icon. */
+@Composable
+private fun PortalResultIcon(result: PortalResult, tint: Color) {
+    val load = result.loadIcon
+    val dpi = LocalConfiguration.current.densityDpi
+    val size = with(LocalDensity.current) { 32.dp.roundToPx() }
+    val image = if (load == null) null else key(load, dpi, size) {
+        val bitmap by produceState<ImageBitmap?>(null) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    val icon = load(dpi)?.mutate() ?: return@withContext null
+                    val pixels = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                    icon.setBounds(0, 0, size, size)
+                    icon.draw(Canvas(pixels))
+                    pixels.asImageBitmap()
+                } catch (e: RuntimeException) {
+                    null
+                } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+                    null
+                }
+            }
+        }
+        bitmap
+    }
+    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+        when {
+            image != null -> Image(image, null, Modifier.size(32.dp))
+            result.symbol != null -> Icon(result.symbol, null, Modifier.size(24.dp), tint)
+            else -> Icon(painterResource(R.drawable.portal_mark), null, Modifier.size(24.dp), tint)
+        }
     }
 }
 
@@ -124,18 +172,22 @@ internal fun PortalWindow(
         }
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND) }
     }
+    val topInset = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize()) {
+        // Paint behind the real icons only. Leave taps and gestures to the status bar and Island.
+        Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(topInset)
+            .background(Color.Black.copy(alpha = .32f)))
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .34f))
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = dismiss))
         Column(
             Modifier.align(Alignment.TopCenter).windowInsetsPadding(
-                WindowInsets.safeDrawing.union(WindowInsets.statusBarsIgnoringVisibility)
+                WindowInsets.safeDrawing.union(topInset)
             )
                 .widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            PortalSurface(true) { look, colors ->
-                val ink = RrTextColors.qsLabel(colors.label)
+            PortalSurface { look, colors ->
+                val ink = colors.label
                 val style = look.labelStyle ?: MaterialTheme.typography.titleMedium
                 val badge = when (tileShapeStyle()) {
                     QsStyle.CIRCLES -> CircleShape
@@ -183,9 +235,9 @@ internal fun PortalWindow(
             }
             // Visibility follows the raw field immediately, independently of the lookup delay.
             if (query.isEmpty() && recent.isNotEmpty()) {
-                PortalSurface(false) { look, colors ->
-                    val primary = RrTextColors.qsLabel(colors.label)
-                    val secondary = RrTextColors.qsLabel(colors.secondaryLabel, secondary = true)
+                PortalSurface { look, colors ->
+                    val primary = colors.label
+                    val secondary = colors.secondaryLabel
                     LazyColumn(Modifier.fillMaxWidth()) {
                         item {
                             Row(Modifier.fillMaxWidth().padding(start = 16.dp),
@@ -216,9 +268,9 @@ internal fun PortalWindow(
                     }
                 }
             } else if (query.isNotBlank()) {
-                PortalSurface(false) { look, colors ->
-                    val primary = RrTextColors.qsLabel(colors.label)
-                    val secondary = RrTextColors.qsLabel(colors.secondaryLabel, secondary = true)
+                PortalSurface { look, colors ->
+                    val primary = colors.label
+                    val secondary = colors.secondaryLabel
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
                         if (results.isEmpty()) {
                             item {
@@ -227,14 +279,19 @@ internal fun PortalWindow(
                             }
                         }
                         items(results) { result ->
-                            Column(Modifier.fillMaxWidth().clickable { choose(result) }
-                                .heightIn(min = 52.dp).padding(horizontal = 18.dp, vertical = 10.dp)) {
-                                Text(result.title, color = primary, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = look.labelStyle ?: MaterialTheme.typography.titleSmall)
-                                Text(result.detail, color = secondary, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = look.secondaryLabelStyle ?: MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth().clickable { choose(result) }
+                                .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                PortalResultIcon(result, primary)
+                                Column(Modifier.weight(1f)) {
+                                    Text(result.title, color = primary, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = look.labelStyle ?: MaterialTheme.typography.titleSmall)
+                                    Text(result.detail, color = secondary, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = look.secondaryLabelStyle ?: MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }

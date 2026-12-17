@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.android.systemui.rr.portal
 
-import android.app.SearchManager
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -13,12 +13,35 @@ import android.os.Process
 import android.provider.ContactsContract.Contacts
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Accessibility
+import androidx.compose.material.icons.filled.AirplanemodeActive
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.android.systemui.res.R
 
 internal data class PortalResult(
     val title: String,
     val detail: String,
     val remember: Boolean = false,
+    val symbol: ImageVector? = null,
+    val loadIcon: ((Int) -> Drawable?)? = null,
     val run: () -> Unit,
 )
 
@@ -38,17 +61,25 @@ internal class PortalSources(private val host: PortalActivity) {
     fun enabled(key: String, default: Boolean = false): Boolean =
         Settings.System.getInt(resolver, "rr_portal_" + key, if (default) 1 else 0) == 1
 
-    private fun target(label: String, detail: Int, intent: Intent) =
+    // Resolve the same contact viewer that tapping the result would use. Never read photos.
+    private fun contactIcon(intent: Intent): (Int) -> Drawable? = {
+        Intent(intent).resolveActivity(host.packageManager)?.takeUnless { it.packageName == "android" }
+            ?.let { host.packageManager.getApplicationIcon(it.packageName) }
+    }
+
+    private fun target(label: String, detail: Int, intent: Intent, symbol: ImageVector? = null) =
         PortalResult(label, host.getString(detail),
-            remember = detail == R.string.portal_prefs || detail == R.string.portal_remixer
+            remember = detail == R.string.portal_prefs || detail == R.string.portal_remixer,
+            symbol = symbol,
+            loadIcon = if (detail == R.string.portal_contact) contactIcon(intent) else null,
         ) { host.open(intent) }
 
     private fun settings(term: String): List<PortalResult> {
         val rows = mutableListOf<PortalResult>()
-        fun setting(id: Int, action: String, words: String) {
+        fun setting(id: Int, action: String, words: String, symbol: ImageVector) {
             val label = host.getString(id)
             if (("$label $words").matchesPortal(term)) {
-                rows += target(label, R.string.portal_prefs, Intent(action).setPackage("com.android.settings"))
+                rows += target(label, R.string.portal_prefs, Intent(action).setPackage("com.android.settings"), symbol)
             }
         }
         fun remix(id: Int, section: String, key: String, words: String) {
@@ -61,22 +92,22 @@ internal class PortalSources(private val host: PortalActivity) {
             rows += target(host.getString(R.string.portal_remixer), R.string.portal_prefs,
                 Intent("com.resurrection.settings.REMIXER").setPackage("com.android.settings"))
         }
-        setting(R.string.portal_wifi, Settings.ACTION_WIFI_SETTINGS, "internet wifi networks")
-        setting(R.string.portal_bt, Settings.ACTION_BLUETOOTH_SETTINGS, "devices headphones")
-        setting(R.string.portal_battery, Intent.ACTION_POWER_USAGE_SUMMARY, "power graph temperature")
-        setting(R.string.portal_display, Settings.ACTION_DISPLAY_SETTINGS, "brightness refresh rate rotation")
-        setting(R.string.portal_sound, Settings.ACTION_SOUND_SETTINGS, "volume audio")
-        setting(R.string.portal_net, Settings.ACTION_WIRELESS_SETTINGS, "data hotspot mobile")
-        setting(R.string.portal_air, Settings.ACTION_AIRPLANE_MODE_SETTINGS, "flight")
-        setting(R.string.portal_about, Settings.ACTION_DEVICE_INFO_SETTINGS, "device model build")
-        setting(R.string.portal_storage, Settings.ACTION_INTERNAL_STORAGE_SETTINGS, "disk space")
-        setting(R.string.portal_notifs, Settings.ACTION_NOTIFICATION_SETTINGS, "alerts")
-        setting(R.string.portal_access, Settings.ACTION_ACCESSIBILITY_SETTINGS, "talkback")
-        setting(R.string.portal_location, Settings.ACTION_LOCATION_SOURCE_SETTINGS, "gps")
-        setting(R.string.portal_apps, Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, "manage applications")
-        setting(R.string.portal_privacy, Settings.ACTION_PRIVACY_SETTINGS, "permissions")
-        setting(R.string.portal_date, Settings.ACTION_DATE_SETTINGS, "timezone")
-        setting(R.string.portal_security, Settings.ACTION_SECURITY_SETTINGS, "fingerprint unlock")
+        setting(R.string.portal_wifi, Settings.ACTION_WIFI_SETTINGS, "internet wifi networks", Icons.Filled.Wifi)
+        setting(R.string.portal_bt, Settings.ACTION_BLUETOOTH_SETTINGS, "devices headphones", Icons.Filled.Bluetooth)
+        setting(R.string.portal_battery, Intent.ACTION_POWER_USAGE_SUMMARY, "power graph temperature", Icons.Filled.BatteryFull)
+        setting(R.string.portal_display, Settings.ACTION_DISPLAY_SETTINGS, "brightness refresh rate rotation", Icons.Filled.Brightness6)
+        setting(R.string.portal_sound, Settings.ACTION_SOUND_SETTINGS, "volume audio", Icons.AutoMirrored.Filled.VolumeUp)
+        setting(R.string.portal_net, Settings.ACTION_WIRELESS_SETTINGS, "data hotspot mobile", Icons.Filled.CellTower)
+        setting(R.string.portal_air, Settings.ACTION_AIRPLANE_MODE_SETTINGS, "flight", Icons.Filled.AirplanemodeActive)
+        setting(R.string.portal_about, Settings.ACTION_DEVICE_INFO_SETTINGS, "device model build", Icons.Filled.Info)
+        setting(R.string.portal_storage, Settings.ACTION_INTERNAL_STORAGE_SETTINGS, "disk space", Icons.Filled.Storage)
+        setting(R.string.portal_notifs, Settings.ACTION_NOTIFICATION_SETTINGS, "alerts", Icons.Filled.Notifications)
+        setting(R.string.portal_access, Settings.ACTION_ACCESSIBILITY_SETTINGS, "talkback", Icons.Filled.Accessibility)
+        setting(R.string.portal_location, Settings.ACTION_LOCATION_SOURCE_SETTINGS, "gps", Icons.Filled.LocationOn)
+        setting(R.string.portal_apps, Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, "manage applications", Icons.Filled.Apps)
+        setting(R.string.portal_privacy, Settings.ACTION_PRIVACY_SETTINGS, "permissions", Icons.Filled.PrivacyTip)
+        setting(R.string.portal_date, Settings.ACTION_DATE_SETTINGS, "timezone", Icons.Filled.CalendarMonth)
+        setting(R.string.portal_security, Settings.ACTION_SECURITY_SETTINGS, "fingerprint unlock", Icons.Filled.Security)
         remix(R.string.portal_portal, "portal", "", "gesture three fingers swipe up")
         remix(R.string.portal_notifcolors, "notification_colors", "", "primary secondary colour")
         remix(R.string.portal_island, "statusbar", "island_page", "notifications camera cutout")
@@ -115,7 +146,8 @@ internal class PortalSources(private val host: PortalActivity) {
         val installed = apps ?: launcher.getActivityList(null, Process.myUserHandle()).map { info ->
             signal.throwIfCanceled()
             val component = info.componentName
-            PortalResult(info.label.toString(), host.getString(R.string.portal_app), remember = true) {
+            PortalResult(info.label.toString(), host.getString(R.string.portal_app), remember = true,
+                symbol = Icons.Filled.Apps, loadIcon = { dpi -> info.getBadgedIcon(dpi) }) {
                 launcher.startMainActivity(component, Process.myUserHandle(), null, null)
             }
         }.also { if (!signal.isCanceled) apps = it }
@@ -131,7 +163,7 @@ internal class PortalSources(private val host: PortalActivity) {
                 signal.throwIfCanceled()
                 val name = it.getString(1) ?: continue
                 val uri = ContentUris.withAppendedId(Contacts.CONTENT_URI, it.getLong(0))
-                add(target(name, R.string.portal_contact, Intent(Intent.ACTION_VIEW, uri)))
+                add(target(name, R.string.portal_contact, Intent(Intent.ACTION_VIEW, uri), Icons.Filled.Contacts))
             }
         }
     }
@@ -154,8 +186,20 @@ internal class PortalSources(private val host: PortalActivity) {
                 val uri = ContentUris.withAppendedId(collection, it.getLong(0))
                 val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, it.getString(2))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                add(target(name, R.string.portal_file, intent))
+                add(target(name, R.string.portal_file, intent, Icons.Filled.Description))
             }
+        }
+    }
+
+    private fun webResults(term: String): PortalResult {
+        return PortalResult(term, host.getString(R.string.portal_web), symbol = Icons.Filled.Language) {
+            // Resolve the user's browser at tap time. Avoid handing a search URL to an app link.
+            val url = Uri.parse("https://www.google.com/search").buildUpon()
+                .appendQueryParameter("q", term).build()
+            val intent = Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)
+            val browser = host.packageManager.getDefaultBrowserPackageNameAsUser(host.userId)
+            if (!browser.isNullOrBlank()) intent.setPackage(browser)
+            host.open(intent)
         }
     }
 
@@ -175,8 +219,7 @@ internal class PortalSources(private val host: PortalActivity) {
         if (term.length >= 2) source("contacts", false) { contacts(term, signal) }
         if (term.length >= 3) source("files", false) { files(term, signal) }
         source("web", false) {
-            listOf(target(term, R.string.portal_web,
-                Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, term)))
+            listOf(webResults(term))
         }
     }
 }

@@ -16,11 +16,20 @@ import android.os.CancellationSignal
 import android.os.PowerManager
 import android.os.Process
 import android.provider.AlarmClock
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -78,8 +87,14 @@ class PortalActivity @Inject constructor(
             finish()
             return
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        enableEdgeToEdge()
+        // Theme.Translucent inherits a legacy opaque bar unless this window draws behind it.
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or
+            WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE or
+            WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        // Light glyphs on our dimmed backdrop even when the underlying app uses dark icons.
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        window.insetsController?.show(WindowInsets.Type.statusBars())
         registerReceiver(dismiss, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_SWITCHED)
@@ -162,13 +177,15 @@ class PortalActivity @Inject constructor(
     private fun actions(term: String): List<PortalResult> = buildList {
         val detail = getString(R.string.portal_tools)
         PortalMath.calculate(term)?.let { answer ->
-            add(PortalResult(answer, getString(R.string.portal_calc), remember = true) {
+            add(PortalResult(answer, getString(R.string.portal_calc), remember = true,
+                symbol = Icons.Filled.Calculate) {
                 getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
                     ClipData.newPlainText("Portal", answer))
             })
         }
         PortalMath.seconds(term)?.let { seconds ->
-            add(PortalResult(getString(R.string.portal_timer), term, remember = true) {
+            add(PortalResult(getString(R.string.portal_timer), term, remember = true,
+                symbol = Icons.Filled.Timer) {
                 open(Intent(AlarmClock.ACTION_SET_TIMER)
                     .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, false))
@@ -178,19 +195,22 @@ class PortalActivity @Inject constructor(
             (flashlight.isAvailable || flashlight.isEnabled)) {
             val target = !flashlight.isEnabled
             val label = if (target) R.string.portal_torch_on else R.string.portal_torch_off
-            add(PortalResult(getString(label), detail, remember = true) { flashlight.setFlashlight(target) })
+            add(PortalResult(getString(label), detail, remember = true,
+                symbol = Icons.Filled.FlashlightOn) { flashlight.setFlashlight(target) })
         }
         if ("battery power saver".matchesPortal(term)) {
             val level = getSystemService(BatteryManager::class.java)
                 ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
             if (level in 0..100) {
-                add(PortalResult(getString(R.string.portal_level, level), detail, remember = true) {
+                add(PortalResult(getString(R.string.portal_level, level), detail, remember = true,
+                    symbol = Icons.Filled.BatteryFull) {
                     open(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).setPackage("com.android.settings"))
                 })
             }
             val target = !battery.isPowerSave
             val label = if (target) R.string.portal_saver_on else R.string.portal_saver_off
-            add(PortalResult(getString(label), detail, remember = true) { battery.setPowerSaveMode(target) })
+            add(PortalResult(getString(label), detail, remember = true,
+                symbol = Icons.Filled.BatterySaver) { battery.setPowerSaveMode(target) })
         }
     }
 
@@ -204,7 +224,9 @@ class PortalActivity @Inject constructor(
                 ?.take(120) ?: return@mapNotNull null
             val action = n.contentIntent ?: return@mapNotNull null
             if (!action.isActivity || !title.matchesPortal(term)) return@mapNotNull null
-            PortalResult(title, getString(R.string.portal_notification)) { action.send() }
+            PortalResult(title, getString(R.string.portal_notification),
+                symbol = Icons.Filled.Notifications,
+                loadIcon = { packageManager.getApplicationIcon(sbn.packageName) }) { action.send() }
         }.take(4).toList()
 
     internal fun open(intent: Intent) {

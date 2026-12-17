@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -161,6 +164,10 @@ internal fun PortalWindow(
     preferences: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.isImeVisible
+    var fieldFocused by remember { mutableStateOf(false) }
     BackHandler { dismiss() }
     val glass = LocalQsGlass.current
     val window = (androidx.compose.ui.platform.LocalContext.current as? PortalActivity)?.window
@@ -178,7 +185,15 @@ internal fun PortalWindow(
         Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(topInset)
             .background(Color.Black.copy(alpha = .32f)))
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .34f))
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = dismiss))
+            .clickable(remember { MutableInteractionSource() }, indication = null) {
+                // Focus clears before the IME animation finishes, so a quick second tap can exit.
+                if (query.isNotBlank() && imeVisible && fieldFocused) {
+                    keyboard?.hide()
+                    focusManager.clearFocus()
+                } else {
+                    dismiss()
+                }
+            })
         Column(
             Modifier.align(Alignment.TopCenter).windowInsetsPadding(
                 WindowInsets.safeDrawing.union(topInset)
@@ -210,7 +225,8 @@ internal fun PortalWindow(
                     BasicTextField(
                         value = query,
                         onValueChange = edit,
-                        modifier = Modifier.weight(1f).focusRequester(focus),
+                        modifier = Modifier.weight(1f).focusRequester(focus)
+                            .onFocusChanged { fieldFocused = it.isFocused },
                         singleLine = true,
                         textStyle = style.copy(color = ink),
                         cursorBrush = SolidColor(ink),

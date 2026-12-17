@@ -12,7 +12,14 @@ filegroup {
     srcs: [
         "java/com/android/server/am/**/*.java",
         "java/com/android/server/wm/**/*.java",
-    ],
+    ] + select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": ["java/rr-pixel/com/android/server/wm/GameProfileController.java"],
+        default: [],
+    }),
+    exclude_srcs: select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": ["java/com/android/server/wm/GameProfileController.java"],
+        default: [],
+    }),
     path: "java",
     visibility: ["//frameworks/base/services"],
 }
@@ -24,11 +31,15 @@ filegroup {
         ":services.core-sources-am-wm",
     ] + select(soong_config_variable("rr", "pixel_sources"), {
         "pixel": [
+            "java/com/android/server/app/GameManagerService.java",
+            "java/com/android/server/wm/GameProfileController.java",
             "java/rr-stock/com/android/server/display/HighBrightnessModeController.java",
             "java/rr-stock/com/android/server/display/color/ColorDisplayService.java",
             "java/rr-stock/com/android/server/display/color/DisplayTransformManager.java",
         ],
         default: [
+            "java/rr-pixel/com/android/server/app/GameManagerService.java",
+            "java/rr-pixel/com/android/server/wm/GameProfileController.java",
             "java/com/android/server/Smart5gPolicy.java",
             "java/com/android/server/Smart5gService.java",
             "java/com/android/server/display/HighBrightnessModeController.java",

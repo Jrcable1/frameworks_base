@@ -62,7 +62,7 @@
     <string name="portal_saver_off">Turn off Battery Saver</string>
     <string name="portal_contact">Contact</string>
     <string name="portal_file">File</string>
-    <string name="portal_web">Open web results</string>
+    <string name="portal_web">View Google results in browser</string>
     <string name="portal_notification">Active notification</string>
     <string name="portal_calc">Copy result</string>
     <string name="portal_timer">Set timer</string>

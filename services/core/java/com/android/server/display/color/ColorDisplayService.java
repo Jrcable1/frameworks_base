@@ -648,6 +648,10 @@ public final class ColorDisplayService extends SystemService {
 
     private void tearDown() {
         Slog.d(TAG, "tearDown: currentUser=" + mCurrentUser);
+        if (ColorDisplayManager.supportsColorPresets(getContext())) {
+            getLocalService(DisplayTransformManager.class).setColorMatrix(
+                    DisplayTransformManager.LEVEL_COLOR_MATRIX_PRESET, null);
+        }
 
         if (mContentObserver != null) {
             getContext().getContentResolver().unregisterContentObserver(mContentObserver);
@@ -790,7 +794,8 @@ public final class ColorDisplayService extends SystemService {
         // on the state of DisplayTransformManager.
         dtm.setColorMode(mode, mNightDisplayTintController.getMatrix(),
                 mReduceBrightColorsTintController.getMatrix(),
-                getCompositionColorSpace(mode));
+                getCompositionColorSpace(isEnabledColorPreset(mode)
+                        ? COLOR_MODE_NATURAL : mode));
 
         if (mCircadianEyeComfortTintController.isAvailable(getContext())) {
             mCircadianEyeComfortTintController.setUp(getContext(),
@@ -1480,11 +1485,12 @@ public final class ColorDisplayService extends SystemService {
 
     private @ColorMode int getColorModeInternal() {
         final ContentResolver cr = getContext().getContentResolver();
-        if (isAccessibilityEnabled()) {
+        final boolean accessibility = isAccessibilityEnabled();
+        if (accessibility) {
             // There are restrictions on the available color modes combined with a11y transforms.
             final int a11yColorMode = getContext().getResources().getInteger(
                     R.integer.config_accessibilityColorMode);
-            if (a11yColorMode >= 0) {
+            if (a11yColorMode >= 0 && !isEnabledColorPreset(a11yColorMode)) {
                 return a11yColorMode;
             }
         }
@@ -1501,21 +1507,27 @@ public final class ColorDisplayService extends SystemService {
         if (!isColorModeAvailable(colorMode)) {
             final int[] mappedColorModes = getContext().getResources().getIntArray(
                     R.array.config_mappedColorModes);
-            if (colorMode != -1 && mappedColorModes.length > colorMode
+            if (colorMode >= 0 && mappedColorModes.length > colorMode
                     && isColorModeAvailable(mappedColorModes[colorMode])) {
                 colorMode = mappedColorModes[colorMode];
             } else {
                 final int[] availableColorModes = getContext().getResources().getIntArray(
                         R.array.config_availableColorModes);
-                if (availableColorModes.length > 0) {
-                    colorMode = availableColorModes[0];
-                } else {
-                    colorMode = NOT_SET;
+                // Skip RR presets only when this product actually uses them.
+                colorMode = NOT_SET;
+                for (int candidate : availableColorModes) {
+                    if (!isEnabledColorPreset(candidate)) {
+                        colorMode = candidate;
+                        break;
+                    }
                 }
             }
         }
 
-        return colorMode;
+        // A device can leave config_accessibilityColorMode unset. Preserve the saved
+        // selection while bypassing the preset during inversion or color correction.
+        return accessibility && isEnabledColorPreset(colorMode)
+                ? COLOR_MODE_NATURAL : colorMode;
     }
 
     /**
@@ -1540,7 +1552,15 @@ public final class ColorDisplayService extends SystemService {
         }
     }
 
+    private boolean isEnabledColorPreset(int mode) {
+        return ColorDisplayManager.isColorPreset(mode)
+                && ColorDisplayManager.supportsColorPresets(getContext());
+    }
+
     private boolean isColorModeAvailable(@ColorMode int colorMode) {
+        if (isEnabledColorPreset(colorMode)) {
+            return true;
+        }
         final int[] availableColorModes = getContext().getResources().getIntArray(
                 R.array.config_availableColorModes);
         if (availableColorModes != null) {

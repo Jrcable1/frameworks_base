@@ -63,11 +63,14 @@ class PortalActivity @Inject constructor(
     private val notifications: Provider<NotifPipeline>,
 ) : ComponentActivity() {
     private val sources by lazy { PortalSources(this) }
+    internal val options by lazy { PortalPersonalization(this, sources) }
+    internal val actionsMenu by lazy { PortalActions(this, sources) }
+    private var ready by mutableStateOf(false)
     private var query by mutableStateOf("")
     private var rows by mutableStateOf(emptyList<PortalResult>())
     private var busy by mutableStateOf(false)
     private var closed by mutableStateOf(false)
-    private val history by lazy { PortalHistory(this) }
+    internal val history by lazy { PortalHistory(this) }
     private var recent by mutableStateOf(emptyList<String>())
     private var job: Job? = null
     private var signal: CancellationSignal? = null
@@ -81,8 +84,8 @@ class PortalActivity @Inject constructor(
         getSystemService(PowerManager::class.java)?.isInteractive == true &&
         sources.enabled("enabled")
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         if (!allowed()) {
             finish()
             return
@@ -102,14 +105,18 @@ class PortalActivity @Inject constructor(
         }, Context.RECEIVER_NOT_EXPORTED)
         listening = true
         lifecycleScope.launch {
-            val saved = withContext(Dispatchers.IO) { history.read() }
+            val saved = withContext(Dispatchers.IO) {
+                options.load()
+                history.read()
+            }
             if (!closed && allowed()) {
-                if (sources.enabled("history", true)) recent = saved
+                ready = true
+                if (sources.enabled("history", true) && !options.learning) recent = saved
                 else if (saved.isNotEmpty()) history.write(emptyList())
             }
         }
         setContent {
-            if (!closed) {
+            if (ready && !closed) {
                 val style by looks.style.collectAsState()
                 val tweaks by looks.tweaks.collectAsState()
                 val glass by looks.glass.collectAsState()
@@ -121,7 +128,7 @@ class PortalActivity @Inject constructor(
                         LocalQsGlass provides glass,
                         LocalQsGlassTune provides tune,
                     ) {
-                        PortalWindow(query, rows, busy, recent, ::removeRecent, ::type,
+                        PortalWindow(this, query, rows, busy, recent, ::removeRecent, ::type,
                             ::choose, ::closePortal) {
                             choose(PortalResult("", "") { open(portalDestination("portal")) })
                         }
@@ -140,8 +147,12 @@ class PortalActivity @Inject constructor(
         busy = false
     }
 
-    private fun type(value: String) {
-        if (closed || value == query || value.length > 128) return
+    private fun type(value: String) = lookup(value, false)
+
+    internal fun refreshPortal() = lookup(query, true)
+
+    private fun lookup(value: String, refresh: Boolean) {
+        if (closed || (!refresh && value == query) || value.length > 128) return
         cancelQuery()
         query = value
         val term = value.trim()
@@ -163,7 +174,12 @@ class PortalActivity @Inject constructor(
                 rows = immediate
                 val found = withContext(Dispatchers.IO) { sources.find(term, token) }
                 ensureActive()
-                if (signal === token && allowed()) rows = immediate + found
+                if (signal === token && allowed()) {
+                    val (targets, other) = found.partition { it.id.isNotEmpty() }
+                    val ranked = PortalMatching.sorted(targets.distinctBy { it.id },
+                        term, options.counts, options.aliases, options.initials)
+                    rows = immediate + ranked + other
+                }
             } catch (e: java.util.concurrent.CancellationException) {
                 throw e
             } catch (e: RuntimeException) {
@@ -244,8 +260,9 @@ class PortalActivity @Inject constructor(
         val term = query.trim()
         try {
             row.run()
-            if (row.remember && term.isNotEmpty() && sources.enabled("history", true)) {
-                history.write(PortalHistory.promote(history.read(), term))
+            options.record(row.id)
+            if (!options.learning && row.remember && term.isNotEmpty() && sources.enabled("history", true)) {
+                history.write(PortalHistory.promote(history.read(), term, history.limit))
             }
         } catch (e: PendingIntent.CanceledException) {
             unavailable()

@@ -484,6 +484,10 @@
             android:launchMode="singleTask"
             android:noHistory="true"
             android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />
+        <activity-alias android:name=".rr.portal.ManagePortal"
+            android:targetActivity=".rr.portal.PortalActivity"
+            android:permission="android.permission.STATUS_BAR"
+            android:exported="true" />
         <!-- Keep theme in sync with SystemUIApplication.onCreate().
              Setting the theme on the application does not affect views inflated by services.
              The application theme is set again from onCreate to take effect for those views. -->

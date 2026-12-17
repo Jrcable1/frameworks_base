@@ -3,4 +3,5 @@
 <resources>
     <!-- Empty unless the product opts in to Pixel color profiles. -->
     <integer-array name="config_rrPixelColorPresets" translatable="false" />
+    <java-symbol type="array" name="config_rrPixelColorPresets" />
 </resources>

@@ -10,6 +10,10 @@ package {
 
 android_test {
     name: "DisplayServiceTests",
+    exclude_srcs: select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": ["src/rr-stock/com/android/server/display/color/ColorDisplayServiceTest.java"],
+        default: ["src/com/android/server/display/color/ColorDisplayServiceTest.java"],
+    }),
 
     srcs: [
         "src/**/*.java",

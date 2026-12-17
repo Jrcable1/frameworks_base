@@ -44,7 +44,13 @@ filegroup {
         "android/ranging/**/*.java",
         "android/npumanager/mock/**/*.java",
         "android/content/pm/webapp/mock/**/*.java",
-    ],
+    ] + select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": ["rr-stock/android/hardware/display/ColorDisplayManager.java"],
+        default: [
+            "android/hardware/display/ColorDisplayManager.java",
+            "com/android/internal/util/RrPixelDevice.java",
+        ],
+    }),
     visibility: ["//frameworks/base"],
 }
 

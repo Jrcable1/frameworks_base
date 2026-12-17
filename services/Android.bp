@@ -108,7 +108,10 @@ filegroup {
     exclude_srcs: [
         "java/com/android/server/binder_observer/enabled/BinderObserverConfig.java",
         "java/com/android/server/binder_observer/disabled/BinderObserverConfig.java",
-    ],
+    ] + select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": ["java/rr-stock/com/android/server/SystemServer.java"],
+        default: ["java/com/android/server/SystemServer.java"],
+    }),
     path: "java",
     visibility: ["//visibility:private"],
 }

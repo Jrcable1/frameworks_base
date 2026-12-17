@@ -105,6 +105,8 @@ internal fun PortalWindow(
     query: String,
     results: List<PortalResult>,
     busy: Boolean,
+    recent: List<String>,
+    removeRecent: (String?) -> Unit,
     edit: (String) -> Unit,
     choose: (PortalResult) -> Unit,
     dismiss: () -> Unit,
@@ -179,7 +181,41 @@ internal fun PortalWindow(
                     }
                 }
             }
-            if (query.isNotBlank()) {
+            // Visibility follows the raw field immediately, independently of the lookup delay.
+            if (query.isEmpty() && recent.isNotEmpty()) {
+                PortalSurface(false) { look, colors ->
+                    val primary = RrTextColors.qsLabel(colors.label)
+                    val secondary = RrTextColors.qsLabel(colors.secondaryLabel, secondary = true)
+                    LazyColumn(Modifier.fillMaxWidth()) {
+                        item {
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.portal_recent),
+                                    modifier = Modifier.weight(1f), color = secondary,
+                                    style = MaterialTheme.typography.labelLarge)
+                                Text(stringResource(R.string.portal_clear_history),
+                                    modifier = Modifier.clickable { removeRecent(null) }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    color = primary, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        items(recent, key = { it }) { term ->
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(term, modifier = Modifier.weight(1f)
+                                    .clickable { edit(term) }.padding(vertical = 14.dp),
+                                    color = primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = look.labelStyle ?: MaterialTheme.typography.bodyLarge)
+                                IconButton(onClick = { removeRecent(term) }) {
+                                    Icon(painterResource(R.drawable.ic_close),
+                                        stringResource(R.string.portal_remove_recent, term),
+                                        tint = secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (query.isNotBlank()) {
                 PortalSurface(false) { look, colors ->
                     val primary = RrTextColors.qsLabel(colors.label)
                     val secondary = RrTextColors.qsLabel(colors.secondaryLabel, secondary = true)

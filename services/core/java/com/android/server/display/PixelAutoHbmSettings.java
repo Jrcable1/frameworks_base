@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.UserHandle;
 import android.os.UserManager;
@@ -14,6 +15,8 @@ import android.provider.Settings.Secure;
 import android.util.Slog;
 
 import com.android.internal.util.RrPixelDevice;
+
+import java.util.function.DoubleSupplier;
 
 /** Cache the foreground user's controls outside the sensor callback. */
 final class PixelAutoHbmSettings extends ContentObserver {
@@ -24,19 +27,36 @@ final class PixelAutoHbmSettings extends ContentObserver {
     private final Context mContext;
     private final Handler mHandler;
     private final Runnable mChanged;
+    private static final String QUERY = "org.resurrectedremix.pixel.action.QUERY_HBM_LUX";
+    private final DoubleSupplier mEffectiveLux;
+    private String mDisplayId;
+    private boolean mQueryRegistered;
     private boolean mWatching;
     final PixelAutoHbmPolicy policy = new PixelAutoHbmPolicy();
 
-    PixelAutoHbmSettings(Context context, Handler handler, Runnable changed) {
+    PixelAutoHbmSettings(Context context, Handler handler, Runnable changed,
+            DoubleSupplier effectiveLux) {
         super(handler);
         mContext = context;
         mHandler = handler;
         mChanged = changed;
+        mEffectiveLux = effectiveLux;
     }
 
     private final BroadcastReceiver mReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             onChange(false);
+        }
+    };
+
+    // Runs on the display handler. Do not reload settings or restart a dwell timer here.
+    private final BroadcastReceiver mQuery = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!mQueryRegistered || !isOrderedBroadcast() || !QUERY.equals(intent.getAction())
+                    || !mDisplayId.equals(intent.getStringExtra("display"))) return;
+            Bundle result = new Bundle();
+            result.putFloat("lux", (float) mEffectiveLux.getAsDouble());
+            setResultExtras(result);
         }
     };
 
@@ -57,6 +77,15 @@ final class PixelAutoHbmSettings extends ContentObserver {
                         Secure.getUriFor(key), false, this, UserHandle.USER_ALL);
             }
             read();
+            mDisplayId = id;
+            try {
+                mContext.registerReceiverAsUser(mQuery, UserHandle.ALL, new IntentFilter(QUERY),
+                        android.Manifest.permission.DEVICE_POWER, mHandler,
+                        Context.RECEIVER_NOT_EXPORTED);
+                mQueryRegistered = true;
+            } catch (RuntimeException e) {
+                Slog.w("PixelAutoHbm", "Effective lux readout unavailable", e);
+            }
         } catch (RuntimeException e) {
             Slog.w("PixelAutoHbm", "Using default sunlight policy", e);
             stop();
@@ -66,6 +95,10 @@ final class PixelAutoHbmSettings extends ContentObserver {
     void stop() {
         policy.configure(false, 20000, 0, 1);
         if (!mWatching) return;
+        if (mQueryRegistered) {
+            mQueryRegistered = false;
+            mContext.unregisterReceiver(mQuery);
+        }
         mWatching = false;
         mContext.getContentResolver().unregisterContentObserver(this);
         mContext.unregisterReceiver(mReceiver);

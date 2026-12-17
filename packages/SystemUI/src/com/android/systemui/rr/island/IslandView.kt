@@ -253,6 +253,7 @@ class IslandView @JvmOverloads constructor(
         super.onDetachedFromWindow()
         if (!active) return
         active = false
+        releaseCameraIfIdle()
         val repo = repository
         repo?.removeListener(this)
         Dependency.get(DarkIconDispatcher::class.java).removeDarkReceiver(this)
@@ -338,9 +339,25 @@ class IslandView @JvmOverloads constructor(
         return super.onApplyWindowInsets(insets)
     }
 
-    /** The camera clock yields while a live pill owns the center of the bar. */
-    fun occupiesCamera(): Boolean = active && visible &&
-        (state.primary != null || scene.pillFace != null || scene.shownBubble != null)
+    // A target owns the camera before its first draw. Both exit animations must
+    // finish before the clock returns, even if the last item has already expired.
+    fun occupiesCamera(): Boolean = active && (
+        (visible && (state.primary != null || state.secondary != null || sample != null)) ||
+            !scene.idle
+        )
+
+    private var cameraRelease: Runnable? = null
+
+    fun setCameraReleaseListener(listener: Runnable?) {
+        cameraRelease = listener
+    }
+
+    private fun releaseCameraIfIdle() {
+        val listener = cameraRelease ?: return
+        if (occupiesCamera()) return
+        cameraRelease = null
+        listener.run()
+    }
 
     // What the island shows
 
@@ -562,6 +579,8 @@ class IslandView @JvmOverloads constructor(
         } finally {
             updating = false
         }
+        // Also handle a popup cancelled before its first frame.
+        releaseCameraIfIdle()
     }
 
     private fun updateBattery() {
@@ -1028,6 +1047,7 @@ class IslandView @JvmOverloads constructor(
         if (!active) return
         bubbleGlassDrawn = false
         val delay = scene.draw(canvas, AnimationUtils.currentAnimationTimeMillis())
+        if (scene.idle) releaseCameraIfIdle()
         // A bubble that isn't drawn starts its next showing clear, not at the alpha it left with:
         // that would reach SurfaceFlinger before the first frame sets its own.
         bubbleGlass?.takeIf { !bubbleGlassDrawn && it.alpha != 0 }?.alpha = 0

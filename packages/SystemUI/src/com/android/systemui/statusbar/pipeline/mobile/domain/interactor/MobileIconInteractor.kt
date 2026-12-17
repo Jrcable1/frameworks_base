@@ -17,12 +17,20 @@
 package com.android.systemui.statusbar.pipeline.mobile.domain.interactor
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import com.android.internal.util.RrPixelDevice
 import com.android.settingslib.SignalIcon.MobileIconGroup
 import com.android.settingslib.graph.SignalDrawable
 import com.android.settingslib.mobile.MobileIconCarrierIdOverrides
 import com.android.settingslib.mobile.MobileIconCarrierIdOverridesImpl
+import com.android.settingslib.mobile.MobileMappings
+import com.android.settingslib.mobile.TelephonyIcons
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.log.table.TableLogBuffer
 import com.android.systemui.log.table.logDiffsForTable
@@ -38,7 +46,10 @@ import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconMod
 import com.android.systemui.statusbar.pipeline.satellite.ui.model.SatelliteIconModel
 import com.android.systemui.statusbar.pipeline.shared.data.model.DataActivityModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -237,27 +248,55 @@ class MobileIconInteractorImpl(
                 connectionRepository.carrierName.value.name,
             )
 
+    // Keep the carrier mapping unless a Pixel user explicitly requests the LTE+ label.
+    private fun pixelLtePlus(): Flow<Boolean> {
+        if (!RrPixelDevice.isPhone() ||
+            !context.packageManager.hasSystemFeature("org.resurrectedremix.feature.PIXEL_INDICATORS")
+        ) {
+            return flowOf(false)
+        }
+        return callbackFlow<Boolean> {
+            val resolver = context.contentResolver
+            val key = "rr_pixel_show_lte_plus"
+            fun read() { trySend(Settings.Global.getInt(resolver, key, 0) == 1) }
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) = read()
+            }
+            resolver.registerContentObserver(Settings.Global.getUriFor(key), false, observer)
+            read()
+            awaitClose { resolver.unregisterContentObserver(observer) }
+        }.distinctUntilChanged()
+    }
+
     /** What the mobile icon would be before carrierId overrides */
-    private val defaultNetworkType: StateFlow<MobileIconGroup> =
+    private val defaultNetworkType: Flow<Pair<MobileIconGroup, Boolean>> =
         combine(
                 connectionRepository.resolvedNetworkType,
                 defaultMobileIconMapping,
                 defaultMobileIconGroup,
-            ) { resolvedNetworkType, mapping, defaultGroup ->
-                when (resolvedNetworkType) {
+                pixelLtePlus(),
+            ) { resolvedNetworkType, mapping, defaultGroup, showPlus ->
+                val key = resolvedNetworkType.lookupKey
+                if (showPlus && resolvedNetworkType is ResolvedNetworkType.OverrideNetworkType &&
+                    (key == MobileMappings.toDisplayIconKey(TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA) ||
+                        key == MobileMappings.toDisplayIconKey(TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO))
+                ) {
+                    return@combine TelephonyIcons.LTE_PLUS to true
+                }
+                val group = when (resolvedNetworkType) {
                     is ResolvedNetworkType.CarrierMergedNetworkType ->
                         resolvedNetworkType.iconGroupOverride
                     else -> {
                         mapping[resolvedNetworkType.lookupKey] ?: defaultGroup
                     }
                 }
-            }
-            .stateIn(scope, SharingStarted.WhileSubscribed(), defaultMobileIconGroup.value)
+                group to false
+            }.distinctUntilChanged()
 
     override val networkTypeIconGroup =
-        combine(defaultNetworkType, carrierIdIconOverrideExists) { networkType, overrideExists ->
+        combine(defaultNetworkType, carrierIdIconOverrideExists) { (networkType, forcePlus), overrideExists ->
                 // DefaultIcon comes out of the icongroup lookup, we check for overrides here
-                if (overrideExists) {
+                if (overrideExists && !forcePlus) {
                     val iconOverride =
                         carrierIdOverrides.getOverrideFor(
                             resolveCarrierIdForIconOverride(connectionRepository.carrierId.value),

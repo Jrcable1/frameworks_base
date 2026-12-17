@@ -441,6 +441,12 @@ public class DisplayPolicy {
     private final ContentObserver mMinModeSettingsObserver;
     private boolean mMinModeActive;
 
+    private final ContentObserver mPieObserver;
+    private boolean mPieHideNav;
+    private boolean mPieNavHidden;
+    private static final String PIE_ENABLED = "pie_controls";
+    private static final String PIE_HIDE_NAV = "pie_hide_navbar";
+
     private class PolicyHandler extends Handler {
 
         PolicyHandler(Looper looper) {
@@ -745,6 +751,21 @@ public class DisplayPolicy {
         mHandler.post(mForceShowNavBarSettingsObserver::register);
 
         if (mDisplayContent.isDefaultDisplay) {
+            mPieObserver = new ContentObserver(mHandler) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    updatePieNavigation();
+                }
+            };
+            mHandler.post(() -> {
+                final ContentResolver cr = mContext.getContentResolver();
+                if (cr == null) return;
+                cr.registerContentObserver(Settings.System.getUriFor(PIE_ENABLED),
+                        false, mPieObserver, UserHandle.USER_ALL);
+                cr.registerContentObserver(Settings.System.getUriFor(PIE_HIDE_NAV),
+                        false, mPieObserver, UserHandle.USER_ALL);
+                updatePieNavigation();
+            });
             mMinModeActive = isMinModeActiveSetting();
             mMinModeSettingsObserver = new ContentObserver(mHandler) {
                 @Override
@@ -761,7 +782,25 @@ public class DisplayPolicy {
                 }
             });
         } else {
+            mPieObserver = null;
             mMinModeSettingsObserver = null;
+        }
+    }
+
+    private void updatePieNavigation() {
+        if (mPieObserver == null) return;
+        final ContentResolver cr = mContext.getContentResolver();
+        final int userId;
+        synchronized (mLock) {
+            userId = mService.mCurrentUserId;
+        }
+        final boolean hide = cr != null
+                && Settings.System.getIntForUser(cr, PIE_ENABLED, 0, userId) == 1
+                && Settings.System.getIntForUser(cr, PIE_HIDE_NAV, 0, userId) == 1;
+        synchronized (mLock) {
+            if (userId != mService.mCurrentUserId || mPieHideNav == hide) return;
+            mPieHideNav = hide;
+            updateSystemBarAttributes();
         }
     }
 
@@ -1924,6 +1963,8 @@ public class DisplayPolicy {
      * Called when the user is switched.
      */
     public void switchUser() {
+        mPieHideNav = false;
+        if (mPieObserver != null) mHandler.post(this::updatePieNavigation);
         updateCurrentUserResources();
         updateForceShowNavBarSettings();
     }
@@ -2781,7 +2822,9 @@ public class DisplayPolicy {
         final WindowState navBarControlWin = topAppHidesSystemBar(Type.navigationBars())
                 ? mTopFullscreenOpaqueWindowState
                 : win;
-        final int behavior = navBarControlWin != null
+        final int behavior = mPieNavHidden
+                ? android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                : navBarControlWin != null
                 ? navBarControlWin.mAttrs.insetsFlags.behavior
                 : BEHAVIOR_DEFAULT;
         final String focusedPackageName = win != null
@@ -2799,7 +2842,7 @@ public class DisplayPolicy {
                     cause));
         }
         final @InsetsType int requestedVisibleTypes = win != null
-                ? win.getRequestedVisibleTypes() : 0;
+                ? win.getRequestedVisibleTypes() & ~(mPieNavHidden ? Type.navigationBars() : 0) : 0;
         final LetterboxDetails[] letterboxDetails = new LetterboxDetails[mLetterboxDetails.size()];
         mLetterboxDetails.toArray(letterboxDetails);
         if (mLastAppearance == appearance
@@ -2908,7 +2951,17 @@ public class DisplayPolicy {
         final @InsetsType int forciblyShowingTypes = mMinModeActive
                 ? (mShowingPermanentInsetsTypes & ~Type.navigationBars())
                 : mShowingPermanentInsetsTypes;
-        final @InsetsType int forciblyHidingTypes = mMinModeActive
+        // Keep the nav window and its gesture host. InsetsPolicy's hiding target
+        // allows an edge swipe to show a transient bar without moving app content.
+        final WindowState ime = mDisplayContent.getImeWindow();
+        mPieNavHidden = mPieHideNav && mHasNavigationBar && mCanSystemBarsBeShownByUser
+                && !mMinModeActive && !mForceShowNavigationBarEnabled
+                && !showSystemBarsByLegacyPolicy && !isKeyguardShowing()
+                && (forciblyShowingTypes & Type.navigationBars()) == 0
+                && (ime == null || !ime.isVisible())
+                && win != null && win.mActivityRecord != null && !win.isActivityTypeDream()
+                && mService.mPolicy.isUserSetupComplete();
+        final @InsetsType int forciblyHidingTypes = mMinModeActive || mPieNavHidden
                 ? (mHidingPermanentInsetsTypes | Type.navigationBars())
                 : mHidingPermanentInsetsTypes;
         getInsetsPolicy().updateSystemBars(
@@ -3324,6 +3377,8 @@ public class DisplayPolicy {
             }
         }
         pw.print(prefix); pw.print("mImeInsetsConsumed="); pw.println(mImeInsetsConsumed);
+        pw.print(prefix); pw.print("mPieHideNav="); pw.print(mPieHideNav);
+        pw.print(" mPieNavHidden="); pw.println(mPieNavHidden);
         pw.print(prefix); pw.print("mForceShowNavigationBarEnabled=");
         pw.print(mForceShowNavigationBarEnabled);
         pw.print(" mAllowLockscreenWhenOn="); pw.print(mAllowLockscreenWhenOn);
@@ -3480,6 +3535,7 @@ public class DisplayPolicy {
                 final ContentResolver cr = mContext.getContentResolver();
                 if (cr != null) {
                     cr.unregisterContentObserver(mMinModeSettingsObserver);
+                    if (mPieObserver != null) cr.unregisterContentObserver(mPieObserver);
                 }
             });
         }

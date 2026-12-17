@@ -31,6 +31,11 @@ import dagger.multibindings.IntoMap
 abstract class RrModule {
     @Binds
     @IntoMap
+    @ClassKey(com.android.systemui.rr.portal.PortalActivity::class)
+    abstract fun bindPortal(impl: com.android.systemui.rr.portal.PortalActivity): android.app.Activity
+
+    @Binds
+    @IntoMap
     @ClassKey(RrTextColors::class)
     abstract fun bindTextColors(impl: RrTextColors): CoreStartable
 

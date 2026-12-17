@@ -475,6 +475,15 @@
         tools:replace="android:appComponentFactory"
         android:appComponentFactory=".PhoneSystemUIAppComponentFactory"
         android:enableOnBackInvokedCallback="true">
+        <activity android:name=".rr.portal.PortalActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:exported="false"
+            android:directBootAware="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.android.systemui.rr.portal"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />
         <!-- Keep theme in sync with SystemUIApplication.onCreate().
              Setting the theme on the application does not affect views inflated by services.
              The application theme is set again from onCreate to take effect for those views. -->

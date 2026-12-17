@@ -852,6 +852,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
     private ThreeFingersSwipeListener mThreeFingersSwipe;
     private boolean mThreeFingersSwipeHasAction;
+    private static final String PORTAL_GESTURE = "rr_portal_enabled";
 
     private class PolicyHandler extends Handler {
 
@@ -1078,6 +1079,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(LineageSettings.System.getUriFor(
                     LineageSettings.System.KEY_THREE_FINGERS_SWIPE_ACTION), false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(Settings.System.getUriFor(PORTAL_GESTURE), false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(LineageSettings.System.getUriFor(
                     LineageSettings.System.CAMERA_WAKE_SCREEN), false, this,
@@ -3464,12 +3467,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 LineageSettings.System.KEY_THREE_FINGERS_SWIPE_ACTION,
                 Action.NOTHING);
 
-        if (mThreeFingersSwipe != null && mThreeFingersSwipeAction != threeFingersSwipeAction) {
+        boolean portal = Settings.System.getIntForUser(resolver, PORTAL_GESTURE, 0,
+                UserHandle.USER_CURRENT) == 1;
+        boolean listen = portal || threeFingersSwipeAction != Action.NOTHING;
+        if (mThreeFingersSwipe != null) {
             mThreeFingersSwipeAction = threeFingersSwipeAction;
-            if (mThreeFingersSwipeAction != Action.NOTHING && !mThreeFingersSwipeHasAction) {
+            mThreeFingersSwipe.setPortalEnabled(portal);
+        }
+        if (mThreeFingersSwipe != null && listen != mThreeFingersSwipeHasAction) {
+            if (listen) {
                 mThreeFingersSwipeHasAction = true;
                 mWindowManagerFuncs.registerPointerEventListener(mThreeFingersSwipe, DEFAULT_DISPLAY);
-            } else if (mThreeFingersSwipeAction == Action.NOTHING && mThreeFingersSwipeHasAction) {
+            } else {
                 mWindowManagerFuncs.unregisterPointerEventListener(mThreeFingersSwipe, DEFAULT_DISPLAY);
                 mThreeFingersSwipeHasAction = false;
             }
@@ -6895,6 +6904,25 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
 
         mThreeFingersSwipe = new ThreeFingersSwipeListener(mContext, new ThreeFingersSwipeListener.Callbacks() {
+            @Override
+            public void onPortalSwipe() {
+                // Avoid starting activities on the input dispatch path.
+                mHandler.post(() -> {
+                    if (!mPowerManager.isInteractive() || isKeyguardShowing() || keyguardOn()
+                            || !isUserSetupComplete()
+                            || !mUserManagerInternal.isUserUnlocked(mCurrentUserId)) return;
+                    Intent intent = new Intent().setClassName("com.android.systemui",
+                            "com.android.systemui.rr.portal.PortalActivity")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+                    try {
+                        startActivityAsUser(intent, UserHandle.of(mCurrentUserId), DEFAULT_DISPLAY);
+                    } catch (SecurityException e) {
+                        Slog.w(TAG, "Portal unavailable for this user", e);
+                    }
+                });
+            }
+
             @Override
             public void onSwipeThreeFingers() {
                 if (mThreeFingersSwipeAction == Action.NOTHING)

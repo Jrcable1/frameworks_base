@@ -199,6 +199,9 @@ constructor(
         bg.backgroundTintList = null
         ringer?.backgroundTintList = null
         bg.foreground = null
+        findViewById<android.widget.ImageButton>(R.id.odi_captions_icon)?.let {
+            RrCaptionsBackground.applyTo(it, style, isVolumeDialogVertical)
+        }
         if (style == 0) return
         val density = context.resources.displayMetrics.density
         val accent = context.getColor(android.R.color.system_primary_dark)

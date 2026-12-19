@@ -26,6 +26,7 @@ import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.res.R
 import com.android.systemui.volume.CaptionsToggleImageButton
 import com.android.systemui.volume.Events
+import com.android.systemui.volume.dialog.RrCaptionsBackground
 import com.android.systemui.volume.dialog.captions.ui.viewmodel.VolumeDialogCaptionsButtonViewModel
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
 import com.android.systemui.volume.dialog.ui.binder.ViewBinder
@@ -78,17 +79,17 @@ constructor(
                         }
                     )
 
-                    setColorFilter(
-                        captionsButton.context.getColor(
+                    val transition = background as TransitionDrawable
+                    val iconColor = (transition as? RrCaptionsBackground)?.accent
+                        ?: context.getColor(
                             if (isEnabled) {
                                 com.android.internal.R.color.materialColorOnPrimary
                             } else {
                                 com.android.internal.R.color.materialColorOnSurface
                             }
                         )
-                    )
+                    setColorFilter(iconColor)
 
-                    val transition = background as TransitionDrawable
                     transition.isCrossFadeEnabled = true
                     if (index == 0) {
                         if (isEnabled) {

@@ -357,12 +357,18 @@ private constructor(
         darkIconDispatcher.addDarkReceiver(clock)
         darkIconDispatcher.addDarkReceiver(clockCenter)
         darkIconDispatcher.addDarkReceiver(clockRight)
+        mView.findViewById<Clock>(R.id.rr_camera_clock)?.let {
+            darkIconDispatcher.addDarkReceiver(it)
+        }
     }
 
     private fun removeDarkReceivers() {
         darkIconDispatcher.removeDarkReceiver(clock)
         darkIconDispatcher.removeDarkReceiver(clockCenter)
         darkIconDispatcher.removeDarkReceiver(clockRight)
+        mView.findViewById<Clock>(R.id.rr_camera_clock)?.let {
+            darkIconDispatcher.removeDarkReceiver(it)
+        }
     }
 
     @Deprecated(

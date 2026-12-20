@@ -80,6 +80,31 @@ public final class CameraClock extends Clock implements ViewTreeObserver.OnPreDr
     private int density;
     private boolean watching;
 
+    // Yield immediately, but ignore short gaps between Island frames or activities.
+    private static final long ISLAND_RELEASE_DELAY_MS = 250L;
+    private boolean yieldedToIsland;
+    private boolean releasePending;
+    private final Runnable releaseIsland = () -> {
+        releasePending = false;
+        if (!watching || (island != null && island.occupiesCamera())) return;
+        yieldedToIsland = false;
+        bar.invalidate();
+    };
+
+    private boolean islandOwnsCamera() {
+        if (island != null && island.occupiesCamera()) {
+            yieldedToIsland = true;
+            if (releasePending) {
+                bar.removeCallbacks(releaseIsland);
+                releasePending = false;
+            }
+        } else if (yieldedToIsland && !releasePending) {
+            releasePending = bar.postDelayed(releaseIsland, ISLAND_RELEASE_DELAY_MS);
+            if (!releasePending) yieldedToIsland = false;
+        }
+        return yieldedToIsland;
+    }
+
     public CameraClock(Context context, AttributeSet attrs) {
         super(context, attrs);
     }
@@ -109,6 +134,9 @@ public final class CameraClock extends Clock implements ViewTreeObserver.OnPreDr
         if (watching) {
             bar.getViewTreeObserver().removeOnPreDrawListener(this);
             watching = false;
+            bar.removeCallbacks(releaseIsland);
+            releasePending = false;
+            yieldedToIsland = false;
             bar.reserveCameraClock(0);
         }
         strip = null;
@@ -126,6 +154,16 @@ public final class CameraClock extends Clock implements ViewTreeObserver.OnPreDr
 
     @Override public boolean onPreDraw() {
         if (!watching) return true;
+        // Once the fallback is active, leave the bar alone until the Island lets go.
+        // Re-read the latest cutout, rotation and font metrics on the first free frame.
+        if (islandOwnsCamera()) {
+            if (mode == 0) return true;
+            mode = 0;
+            bar.reserveCameraClock(0);
+            callback.accept(0);
+            bar.invalidate();
+            return true;
+        }
         WindowInsets insets = bar.getRootWindowInsets();
         DisplayCutout cutout = insets == null ? null : insets.getDisplayCutout();
         Locale current = getResources().getConfiguration().getLocales().get(0);
@@ -145,8 +183,7 @@ public final class CameraClock extends Clock implements ViewTreeObserver.OnPreDr
                     getResources().getDisplayMetrics(), getPaint(), locale);
             invalidate();
         }
-        boolean busy = (island != null && island.occupiesCamera())
-                || (traffic != null && traffic.isShown() && traffic.getWidth() > 0);
+        boolean busy = traffic != null && traffic.isShown() && traffic.getWidth() > 0;
         int next = geometry == null || busy || !bar.canPlaceCameraClock()
                 ? 0 : geometry.resolve(requested);
         if (next != 0 && !prepare(next)) next = 0;

@@ -120,6 +120,7 @@ import com.android.internal.protolog.WmProtoLogGroups;
 import com.android.internal.util.ConcurrentUtils;
 import com.android.internal.util.EmergencyAffordanceManager;
 import com.android.internal.util.FrameworkStatsLog;
+import com.android.internal.util.RrPixelDevice;
 import com.android.internal.widget.ILockSettings;
 import com.android.server.accessibility.AccessibilityManagerService;
 import com.android.server.accounts.AccountManagerService;
@@ -2680,6 +2681,19 @@ public final class SystemServer implements Dumpable {
                     ServiceManager.addService("network_time_update_service", networkTimeUpdater);
                 } catch (Throwable e) {
                     reportWtf("starting NetworkTimeUpdate service", e);
+                }
+                t.traceEnd();
+            }
+
+            if (RrPixelDevice.supportsSmart5g()
+                    && mPackageManager.hasSystemFeature("org.resurrectedremix.feature.PIXEL_SMART_5G")
+                    && mPackageManager.hasSystemFeature(
+                            PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS)) {
+                t.traceBegin("StartSmart5gService");
+                try {
+                    mSystemServiceManager.startService(Smart5gService.class);
+                } catch (RuntimeException e) {
+                    Slog.e(TAG, "Could not start Smart 5G", e);
                 }
                 t.traceEnd();
             }

@@ -37,6 +37,18 @@ public class CameraClockGeometryTest {
         assertTrue(hole.reserve > 2 * hole.gap);
     }
 
+    @Test public void curveAdaptsToNarrowCutouts() {
+        assertEquals(CURVE, fit(412, 190, 222, 17, 49).resolve(CURVE));
+        assertEquals(OFF, fit(412, 150, 262, 17, 49).resolve(CURVE));
+        CameraClockGeometry drop = fit(412, 190, 222, 0, 32);
+        assertEquals(CURVE, drop.resolve(CURVE));
+        assertTrue(drop.curveSides);
+        assertFalse(fit(412, 190, 222, 17, 49).curveSides);
+        assertEquals(OFF, fit(412, 148, 264, 0, 48).resolve(CURVE));
+        assertEquals(OFF, fit(412, 190, 222, 5, 37).resolve(CURVE));
+        assertEquals(OFF, fit(412, 180, 232, 18, 70).resolve(CURVE));
+    }
+
     @Test public void smallClearanceFallsBackToSplit() {
         assertEquals(SPLIT, fit(360, 170, 190, 2, 26).resolve(ABOVE));
     }

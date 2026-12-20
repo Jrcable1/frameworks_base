@@ -58,6 +58,8 @@ class PortalActivity @Inject constructor(
     private var rows by mutableStateOf(emptyList<PortalResult>())
     private var busy by mutableStateOf(false)
     private var closed by mutableStateOf(false)
+    private val history by lazy { PortalHistory(this) }
+    private var recent by mutableStateOf(emptyList<String>())
     private var job: Job? = null
     private var signal: CancellationSignal? = null
     private var listening = false
@@ -84,6 +86,13 @@ class PortalActivity @Inject constructor(
             addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
         }, Context.RECEIVER_NOT_EXPORTED)
         listening = true
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { history.read() }
+            if (!closed && allowed()) {
+                if (sources.enabled("history", true)) recent = saved
+                else if (saved.isNotEmpty()) history.write(emptyList())
+            }
+        }
         setContent {
             if (!closed) {
                 val style by looks.style.collectAsState()
@@ -97,7 +106,8 @@ class PortalActivity @Inject constructor(
                         LocalQsGlass provides glass,
                         LocalQsGlassTune provides tune,
                     ) {
-                        PortalWindow(query, rows, busy, ::type, ::choose, ::closePortal) {
+                        PortalWindow(query, rows, busy, recent, ::removeRecent, ::type,
+                            ::choose, ::closePortal) {
                             choose(PortalResult("", "") { open(portalDestination("portal")) })
                         }
                     }
@@ -152,13 +162,13 @@ class PortalActivity @Inject constructor(
     private fun actions(term: String): List<PortalResult> = buildList {
         val detail = getString(R.string.portal_tools)
         PortalMath.calculate(term)?.let { answer ->
-            add(PortalResult(answer, getString(R.string.portal_calc)) {
+            add(PortalResult(answer, getString(R.string.portal_calc), remember = true) {
                 getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
                     ClipData.newPlainText("Portal", answer))
             })
         }
         PortalMath.seconds(term)?.let { seconds ->
-            add(PortalResult(getString(R.string.portal_timer), term) {
+            add(PortalResult(getString(R.string.portal_timer), term, remember = true) {
                 open(Intent(AlarmClock.ACTION_SET_TIMER)
                     .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, false))
@@ -168,19 +178,19 @@ class PortalActivity @Inject constructor(
             (flashlight.isAvailable || flashlight.isEnabled)) {
             val target = !flashlight.isEnabled
             val label = if (target) R.string.portal_torch_on else R.string.portal_torch_off
-            add(PortalResult(getString(label), detail) { flashlight.setFlashlight(target) })
+            add(PortalResult(getString(label), detail, remember = true) { flashlight.setFlashlight(target) })
         }
         if ("battery power saver".matchesPortal(term)) {
             val level = getSystemService(BatteryManager::class.java)
                 ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
             if (level in 0..100) {
-                add(PortalResult(getString(R.string.portal_level, level), detail) {
+                add(PortalResult(getString(R.string.portal_level, level), detail, remember = true) {
                     open(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).setPackage("com.android.settings"))
                 })
             }
             val target = !battery.isPowerSave
             val label = if (target) R.string.portal_saver_on else R.string.portal_saver_off
-            add(PortalResult(getString(label), detail) { battery.setPowerSaveMode(target) })
+            add(PortalResult(getString(label), detail, remember = true) { battery.setPowerSaveMode(target) })
         }
     }
 
@@ -201,10 +211,20 @@ class PortalActivity @Inject constructor(
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    private fun removeRecent(term: String?) {
+        if (!allowed()) return closePortal()
+        recent = if (term == null) emptyList() else recent - term
+        history.write(recent)
+    }
+
     private fun choose(row: PortalResult) {
         if (!allowed()) return closePortal()
+        val term = query.trim()
         try {
             row.run()
+            if (row.remember && term.isNotEmpty() && sources.enabled("history", true)) {
+                history.write(PortalHistory.promote(history.read(), term))
+            }
         } catch (e: PendingIntent.CanceledException) {
             unavailable()
         } catch (e: RuntimeException) {
@@ -222,6 +242,7 @@ class PortalActivity @Inject constructor(
         closed = true
         cancelQuery()
         query = ""
+        recent = emptyList()
         if (listening) {
             unregisterReceiver(dismiss)
             listening = false

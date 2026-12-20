@@ -69,4 +69,7 @@
     <string name="portal_level">%1$d%% · Battery settings</string>
     <string name="portal_loading">Finding matches…</string>
     <string name="portal_bar">Portal options</string>
+    <string name="portal_recent">Recent searches</string>
+    <string name="portal_clear_history">Clear all</string>
+    <string name="portal_remove_recent">Remove %1$s from recent searches</string>
 </resources>

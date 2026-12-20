@@ -15,7 +15,12 @@ import android.provider.MediaStore
 import android.provider.Settings
 import com.android.systemui.res.R
 
-internal data class PortalResult(val title: String, val detail: String, val run: () -> Unit)
+internal data class PortalResult(
+    val title: String,
+    val detail: String,
+    val remember: Boolean = false,
+    val run: () -> Unit,
+)
 
 internal fun portalDestination(section: String, key: String = "") =
     Intent().setClassName("com.android.settings", "com.android.settings.PortalDestinationActivity")
@@ -34,7 +39,9 @@ internal class PortalSources(private val host: PortalActivity) {
         Settings.System.getInt(resolver, "rr_portal_" + key, if (default) 1 else 0) == 1
 
     private fun target(label: String, detail: Int, intent: Intent) =
-        PortalResult(label, host.getString(detail)) { host.open(intent) }
+        PortalResult(label, host.getString(detail),
+            remember = detail == R.string.portal_prefs || detail == R.string.portal_remixer
+        ) { host.open(intent) }
 
     private fun settings(term: String): List<PortalResult> {
         val rows = mutableListOf<PortalResult>()
@@ -108,7 +115,7 @@ internal class PortalSources(private val host: PortalActivity) {
         val installed = apps ?: launcher.getActivityList(null, Process.myUserHandle()).map { info ->
             signal.throwIfCanceled()
             val component = info.componentName
-            PortalResult(info.label.toString(), host.getString(R.string.portal_app)) {
+            PortalResult(info.label.toString(), host.getString(R.string.portal_app), remember = true) {
                 launcher.startMainActivity(component, Process.myUserHandle(), null, null)
             }
         }.also { if (!signal.isCanceled) apps = it }

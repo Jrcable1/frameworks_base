@@ -268,6 +268,9 @@ public class PhoneStatusBarPolicy
 
     /** Initialize the object after construction. */
     public void init() {
+        if (mDisplayId == android.view.Display.DEFAULT_DISPLAY) {
+            PixelImsIndicators.start(mContext, mIconController);
+        }
         // listen for broadcasts
         IntentFilter filter = new IntentFilter();
 

@@ -104,6 +104,10 @@ genrule {
 
 android_app {
     name: "framework-res",
+    resource_dirs: ["res"] + select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": ["res-rr-pixel"],
+        default: [],
+    }),
     use_resource_processor: false,
     sdk_version: "core_platform",
     certificate: "platform",

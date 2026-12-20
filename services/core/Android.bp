@@ -22,7 +22,19 @@ filegroup {
     srcs: ["java/**/*.java"],
     exclude_srcs: [
         ":services.core-sources-am-wm",
-    ],
+    ] + select(soong_config_variable("rr", "pixel_sources"), {
+        "pixel": [
+            "java/rr-stock/com/android/server/display/color/ColorDisplayService.java",
+            "java/rr-stock/com/android/server/display/color/DisplayTransformManager.java",
+        ],
+        default: [
+            "java/com/android/server/Smart5gPolicy.java",
+            "java/com/android/server/Smart5gService.java",
+            "java/com/android/server/display/color/ColorDisplayService.java",
+            "java/com/android/server/display/color/ColorModePresets.java",
+            "java/com/android/server/display/color/DisplayTransformManager.java",
+        ],
+    }),
     path: "java",
     visibility: [
         "//frameworks/base/services",

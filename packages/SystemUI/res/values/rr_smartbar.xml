@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="rr_smartbar_start" />
+    <item type="id" name="rr_smartbar_end" />
+    <string name="rr_smartbar_action_screenshot">Screenshot</string>
+    <string name="rr_smartbar_action_notifications">Notifications</string>
+    <string name="rr_smartbar_action_quick_settings">Quick Settings</string>
+    <string name="rr_smartbar_action_volume">Volume panel</string>
+    <string name="rr_smartbar_action_screen_off">Screen off</string>
+</resources>

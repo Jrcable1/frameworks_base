@@ -23,9 +23,12 @@ import android.annotation.Nullable;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.drawable.Icon;
+import android.os.UserHandle;
+import android.provider.Settings;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.util.SparseArray;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -162,7 +165,40 @@ public class NavigationBarInflaterView extends FrameLayout {
                 : mLauncherProxyService.shouldShowSwipeUpUI()
                         ? R.string.config_navBarLayoutQuickstep
                         : R.string.config_navBarLayout;
-        return getContext().getString(defaultResource);
+        final String stock = getContext().getString(defaultResource);
+        // Keep gesture/Quickstep, secondary displays, and compact windows on the stock path.
+        // Launcher-managed taskbars have their own navigation implementation.
+        if (mNavBarMode != NAV_BAR_MODE_3BUTTON
+                || defaultResource != R.string.config_navBarLayout
+                || mContext.getDisplayId() != Display.DEFAULT_DISPLAY
+                || mContext.getResources().getConfiguration().smallestScreenWidthDp < 360
+                || Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                        SmartBarLayout.ENABLED, 0, UserHandle.USER_CURRENT) != 1) {
+            return stock;
+        }
+        final String expanded = SmartBarLayout.build(stock, true,
+                Settings.Secure.getStringForUser(mContext.getContentResolver(),
+                        SmartBarLayout.START_ACTION, UserHandle.USER_CURRENT),
+                Settings.Secure.getStringForUser(mContext.getContentResolver(),
+                        SmartBarLayout.END_ACTION, UserHandle.USER_CURRENT));
+        if (!SmartBarLayout.isExpanded(expanded)) {
+            return stock;
+        }
+        final int reserved = 2 * (getResources().getDimensionPixelSize(R.dimen.navigation_side_padding)
+                + getResources().getDimensionPixelSize(R.dimen.rounded_corner_content_padding)
+                + getResources().getDimensionPixelSize(R.dimen.nav_content_padding));
+        final float available = convertDpToPx(mContext,
+                mContext.getResources().getConfiguration().smallestScreenWidthDp) - reserved;
+        // Reserve at least the usual 48dp touch target for each button, including on narrow
+        // devices and vendor overlays with wider contextual controls.
+        return SmartBarLayout.fits(expanded, available, convertDpToPx(mContext, 48))
+                ? expanded : stock;
+    }
+
+    // The controller also supplies the mode before its layout refresh. This avoids relying on
+    // the order in which NavigationModeController notifies its listeners.
+    void setNavigationMode(int mode) {
+        mNavBarMode = mode;
     }
 
     private void onNavigationModeChanged(int mode) {
@@ -176,12 +212,36 @@ public class NavigationBarInflaterView extends FrameLayout {
     }
 
     public void onLikelyDefaultLayoutChange() {
-        // Reevaluate new layout
-        final String newValue = getDefaultLayout();
-        if (!Objects.equals(mCurrentLayout, newValue)) {
-            clearViews();
-            inflateLayout(newValue);
+        refreshLayoutIfNeeded();
+    }
+
+    boolean refreshSmartBarLayoutIfNeeded() {
+        if (!SmartBarLayout.isExpanded(mCurrentLayout)
+                && Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                        SmartBarLayout.ENABLED, 0, UserHandle.USER_CURRENT) != 1) {
+            return false;
         }
+        return refreshLayoutIfNeeded();
+    }
+
+    private boolean refreshLayoutIfNeeded() {
+        final String newValue = getDefaultLayout();
+        if (Objects.equals(mCurrentLayout, newValue)) {
+            return false;
+        }
+        if ((SmartBarLayout.isExpanded(mCurrentLayout) || SmartBarLayout.isExpanded(newValue))
+                && mButtonDispatchers != null) {
+            // A live layout change must not leave a pressed virtual key behind.
+            for (int index = 0; index < mButtonDispatchers.size(); index++) {
+                final View current = mButtonDispatchers.valueAt(index).getCurrentView();
+                if (current instanceof KeyButtonView && current.isPressed()) {
+                    ((KeyButtonView) current).abortCurrentGesture();
+                }
+            }
+        }
+        clearViews();
+        inflateLayout(newValue);
+        return true;
     }
 
     public void setButtonDispatchers(SparseArray<ButtonDispatcher> buttonDispatchers) {
@@ -250,7 +310,6 @@ public class NavigationBarInflaterView extends FrameLayout {
     }
 
     protected void inflateLayout(String newLayout) {
-        mCurrentLayout = newLayout;
         if (newLayout == null) {
             newLayout = getDefaultLayout();
         }
@@ -260,6 +319,7 @@ public class NavigationBarInflaterView extends FrameLayout {
             newLayout = getDefaultLayout();
             sets = newLayout.split(GRAVITY_SEPARATOR, 3);
         }
+        mCurrentLayout = newLayout;
         String[] start = sets[0].split(BUTTON_SEPARATOR);
         String[] center = sets[1].split(BUTTON_SEPARATOR);
         String[] end = sets[2].split(BUTTON_SEPARATOR);
@@ -274,8 +334,10 @@ public class NavigationBarInflaterView extends FrameLayout {
         inflateButtons(center, mVertical.findViewById(R.id.center_group),
                 true /* landscape */, false /* start */);
 
-        addGravitySpacer(mHorizontal.findViewById(R.id.ends_group));
-        addGravitySpacer(mVertical.findViewById(R.id.ends_group));
+        if (!SmartBarLayout.isExpanded(mCurrentLayout)) {
+            addGravitySpacer(mHorizontal.findViewById(R.id.ends_group));
+            addGravitySpacer(mVertical.findViewById(R.id.ends_group));
+        }
 
         inflateButtons(end, mHorizontal.findViewById(R.id.ends_group),
                 false /* landscape */, false /* start */);
@@ -339,6 +401,12 @@ public class NavigationBarInflaterView extends FrameLayout {
             // Children wanting to use gravity must be smaller then the frame.
             ReverseRelativeLayout frame = new ReverseRelativeLayout(mContext);
             LayoutParams childParams = new LayoutParams(v.getLayoutParams());
+            if (SmartBarLayout.isExpanded(mCurrentLayout)) {
+                // The equal-weight slot itself is the touch target. Do not let the fixed stock
+                // key width overflow a smaller slot on phones with five buttons.
+                childParams.width = MATCH_PARENT;
+                childParams.height = MATCH_PARENT;
+            }
 
             // Compute gravity to apply
             int gravity = (landscape) ? (start ? Gravity.TOP : Gravity.BOTTOM)
@@ -386,6 +454,15 @@ public class NavigationBarInflaterView extends FrameLayout {
             button = extractButton(NAVSPACE);
         } else if (RIGHT.equals(button)) {
             button = extractButton(MENU_IME_ROTATE);
+        }
+        final SmartBarLayout.Action action = SmartBarLayout.actionForButton(button);
+        if (action != null && action != SmartBarLayout.Action.NONE) {
+            final KeyButtonView extra = (KeyButtonView) inflater.inflate(
+                    R.layout.rr_smartbar_button, parent, false);
+            extra.setId(button.startsWith(SmartBarLayout.START_PREFIX)
+                    ? R.id.rr_smartbar_start : R.id.rr_smartbar_end);
+            extra.setTag(action);
+            return extra;
         }
         if (HOME.equals(button)) {
             v = inflater.inflate(R.layout.home, parent, false);
@@ -483,6 +560,8 @@ public class NavigationBarInflaterView extends FrameLayout {
 
     private void clearViews() {
         clearDispatcherViews();
+        mLastPortrait = null;
+        mLastLandscape = null;
         clearAllChildren(mHorizontal.findViewById(R.id.nav_buttons));
         clearAllChildren(mVertical.findViewById(R.id.nav_buttons));
     }

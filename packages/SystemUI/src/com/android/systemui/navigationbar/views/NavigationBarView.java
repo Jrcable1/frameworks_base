@@ -19,6 +19,7 @@ package com.android.systemui.navigationbar.views;
 import static android.app.StatusBarManager.NAVBAR_BACK_DISMISS_IME;
 import static android.app.StatusBarManager.NAVBAR_IME_SWITCHER_BUTTON_VISIBLE;
 import static android.app.StatusBarManager.NAVBAR_IME_VISIBLE;
+import static android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_3BUTTON;
 import static android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_GESTURAL;
 
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_HOME_DISABLED;
@@ -169,6 +170,8 @@ public class NavigationBarView extends FrameLayout {
      */
     private ScreenPinningNotify mScreenPinningNotify;
     private boolean mScreenPinningActive = false;
+    // Default to hidden until the controller provides the current keyguard state.
+    private boolean mSmartBarKeyguardShowing = true;
 
     private Gefingerpoken mTouchHandler;
     private boolean mLauncherProxyEnabled;
@@ -314,6 +317,8 @@ public class NavigationBarView extends FrameLayout {
         mButtonDispatchers.put(R.id.home, new ButtonDispatcher(R.id.home));
         mButtonDispatchers.put(R.id.home_handle, new ButtonDispatcher(R.id.home_handle));
         mButtonDispatchers.put(R.id.recent_apps, new ButtonDispatcher(R.id.recent_apps));
+        mButtonDispatchers.put(R.id.rr_smartbar_start, new ButtonDispatcher(R.id.rr_smartbar_start));
+        mButtonDispatchers.put(R.id.rr_smartbar_end, new ButtonDispatcher(R.id.rr_smartbar_end));
         mButtonDispatchers.put(R.id.ime_switcher, imeSwitcherButton);
         mButtonDispatchers.put(R.id.accessibility_button, accessibilityButton);
         mButtonDispatchers.put(R.id.menu_container, mContextualButtonGroup);
@@ -668,7 +673,95 @@ public class NavigationBarView extends FrameLayout {
         getHomeButton().setVisibility(disableHome       ? View.INVISIBLE : View.VISIBLE);
         getRecentsButton().setVisibility(disableRecent  ? View.INVISIBLE : View.VISIBLE);
         getHomeHandle().setVisibility(disableHomeHandle ? View.INVISIBLE : View.VISIBLE);
+        updateSmartBarButtons();
         notifyActiveTouchRegions();
+    }
+
+    ButtonDispatcher getSmartBarStartButton() {
+        return mButtonDispatchers.get(R.id.rr_smartbar_start);
+    }
+
+    ButtonDispatcher getSmartBarEndButton() {
+        return mButtonDispatchers.get(R.id.rr_smartbar_end);
+    }
+
+    boolean canUseSmartBarButtons() {
+        return mNavBarMode == NAV_BAR_MODE_3BUTTON && !mShowSwipeUpUi
+                && !mSmartBarKeyguardShowing && !mScreenPinningActive
+                && !mUseCarModeUi && !isImeRenderingNavButtons()
+                && getContext().getDisplayId() == Display.DEFAULT_DISPLAY
+                && (mDisabledFlags & (View.STATUS_BAR_DISABLE_HOME
+                        | View.STATUS_BAR_DISABLE_BACK | View.STATUS_BAR_DISABLE_RECENT)) == 0;
+    }
+
+    void setSmartBarKeyguardShowing(boolean showing) {
+        if (mSmartBarKeyguardShowing == showing) {
+            return;
+        }
+        mSmartBarKeyguardShowing = showing;
+        if (getSmartBarStartButton().getCurrentView() != null
+                || getSmartBarEndButton().getCurrentView() != null) {
+            updateSmartBarButtons();
+            notifyActiveTouchRegions();
+        }
+    }
+
+    /** Reinflate only if the per-user SmartBar layout actually changed. */
+    void refreshSmartBarSettings() {
+        if (mNavigationInflaterView != null
+                && mNavigationInflaterView.refreshSmartBarLayoutIfNeeded()) {
+            reloadNavIcons();
+            updateNavButtonIcons();
+        }
+    }
+
+    private void updateSmartBarButtons() {
+        updateSmartBarButton(getSmartBarStartButton());
+        updateSmartBarButton(getSmartBarEndButton());
+    }
+
+    private void updateSmartBarButton(ButtonDispatcher dispatcher) {
+        if (dispatcher == null) {
+            return;
+        }
+        final View current = dispatcher.getCurrentView();
+        if (current == null || !(current.getTag() instanceof SmartBarLayout.Action)) {
+            dispatcher.setVisibility(View.INVISIBLE);
+            return;
+        }
+        final SmartBarLayout.Action action = (SmartBarLayout.Action) current.getTag();
+        final int icon;
+        final int description;
+        switch (action) {
+            case SCREENSHOT:
+                icon = R.drawable.ic_rr_smartbar_screenshot;
+                description = R.string.rr_smartbar_action_screenshot;
+                break;
+            case NOTIFICATIONS:
+                icon = R.drawable.ic_rr_smartbar_notifications;
+                description = R.string.rr_smartbar_action_notifications;
+                break;
+            case QUICK_SETTINGS:
+                icon = R.drawable.ic_rr_smartbar_quick_settings;
+                description = R.string.rr_smartbar_action_quick_settings;
+                break;
+            case VOLUME:
+                icon = R.drawable.ic_rr_smartbar_volume;
+                description = R.string.rr_smartbar_action_volume;
+                break;
+            case SCREEN_OFF:
+                icon = R.drawable.ic_rr_smartbar_screen_off;
+                description = R.string.rr_smartbar_action_screen_off;
+                break;
+            default:
+                dispatcher.setVisibility(View.INVISIBLE);
+                return;
+        }
+        dispatcher.setImageDrawable(getDrawable(icon));
+        for (View view : dispatcher.getViews()) {
+            view.setContentDescription(getResources().getString(description));
+        }
+        dispatcher.setVisibility(canUseSmartBarButtons() ? View.VISIBLE : View.INVISIBLE);
     }
 
     /**
@@ -752,6 +845,11 @@ public class NavigationBarView extends FrameLayout {
 
     public void setInScreenPinning(boolean active) {
         mScreenPinningActive = active;
+        if (getSmartBarStartButton().getCurrentView() != null
+                || getSmartBarEndButton().getCurrentView() != null) {
+            updateSmartBarButtons();
+            notifyActiveTouchRegions();
+        }
     }
 
     private void updatePanelSystemUiStateFlags() {
@@ -835,6 +933,9 @@ public class NavigationBarView extends FrameLayout {
 
     void setNavBarMode(int mode, boolean imeDrawsImeNavBar) {
         mNavBarMode = mode;
+        if (mNavigationInflaterView != null) {
+            mNavigationInflaterView.setNavigationMode(mode);
+        }
         mImeDrawsImeNavBar = imeDrawsImeNavBar;
         mBarTransitions.onNavigationModeChanged(mNavBarMode);
         mEdgeBackGestureHandler.onNavigationModeChanged(mNavBarMode);
@@ -1040,6 +1141,8 @@ public class NavigationBarView extends FrameLayout {
             // If car mode or density changes, we need to reset the icons.
             updateNavButtonIcons();
         }
+        refreshSmartBarSettings();
+        updateSmartBarButtons();
     }
 
     /**

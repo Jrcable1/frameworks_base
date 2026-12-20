@@ -56,6 +56,7 @@ import static com.android.systemui.util.Utils.isGesturalModeOnDefaultDisplay;
 
 import android.annotation.IdRes;
 import android.annotation.NonNull;
+import android.app.ActivityManager;
 import android.app.ActivityTaskManager;
 import android.app.IActivityTaskManager;
 import android.app.StatusBarManager;
@@ -71,12 +72,15 @@ import android.graphics.RectF;
 import android.graphics.Region;
 import android.inputmethodservice.InputMethodService.BackDispositionMode;
 import android.inputmethodservice.InputMethodService.ImeWindowVisibility;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.os.Trace;
 import android.os.UserHandle;
 import android.provider.DeviceConfig;
@@ -113,6 +117,7 @@ import com.android.internal.logging.UiEvent;
 import com.android.internal.logging.UiEventLogger;
 import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
 import com.android.internal.statusbar.LetterboxDetails;
+import com.android.internal.util.ScreenshotHelper;
 import com.android.internal.view.AppearanceRegion;
 import com.android.systemui.Gefingerpoken;
 import com.android.systemui.LauncherProxyService;
@@ -240,6 +245,15 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
     private MotionEvent mCurrentDownEvent;
 
     private final ContentObserver mNavBarObserver;
+    private ScreenshotHelper mSmartBarScreenshotHelper;
+    private long mLastSmartBarScreenshot;
+    private final KeyguardStateController.Callback mSmartBarKeyguardCallback =
+            new KeyguardStateController.Callback() {
+                @Override
+                public void onKeyguardShowingChanged() {
+                    mView.setSmartBarKeyguardShowing(mKeyguardStateController.isShowing());
+                }
+            };
 
     private @WindowVisibleState int mNavigationBarWindowState = WINDOW_STATE_SHOWING;
 
@@ -704,9 +718,17 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
             public void onChange(boolean selfChange, Uri uri) {
                 super.onChange(selfChange, uri);
                 if (mView != null) {
-                    mView.setNavBarMode(mNavBarMode, mNavigationModeController.getImeDrawsImeNavBar()
-                            && getShowNavBarIme());
-
+                    if (Settings.Secure.getUriFor(SmartBarLayout.ENABLED).equals(uri)
+                            || Settings.Secure.getUriFor(SmartBarLayout.START_ACTION).equals(uri)
+                            || Settings.Secure.getUriFor(SmartBarLayout.END_ACTION).equals(uri)) {
+                        if (mView.isAttachedToWindow()) {
+                            mView.refreshSmartBarSettings();
+                        }
+                    } else {
+                        mView.setNavBarMode(mNavBarMode,
+                                mNavigationModeController.getImeDrawsImeNavBar()
+                                        && getShowNavBarIme());
+                    }
                 }
             }
         };
@@ -853,6 +875,8 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
         mPipOptional.ifPresent(mView::addPipExclusionBoundsChangeListener);
         mBackAnimation.ifPresent(mView::registerBackAnimation);
 
+        mView.setSmartBarKeyguardShowing(mKeyguardStateController.isShowing());
+        mKeyguardStateController.addCallback(mSmartBarKeyguardCallback);
         prepareNavigationBarView();
         checkNavBarModes();
 
@@ -898,6 +922,13 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
                 mNavBarObserver,
                 UserHandle.USER_ALL
         );
+        for (String key : new String[] {SmartBarLayout.ENABLED,
+                SmartBarLayout.START_ACTION, SmartBarLayout.END_ACTION}) {
+            mContext.getContentResolver().registerContentObserver(
+                    Settings.Secure.getUriFor(key), false, mNavBarObserver, UserHandle.USER_ALL);
+        }
+        // Cover settings writes that happened between inflation and observer registration.
+        mView.refreshSmartBarSettings();
     }
 
     @Override
@@ -906,6 +937,7 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
         getBarTransitions().destroy();
         mLauncherProxyService.removeCallback(mLauncherProxyListener);
         mUserTracker.removeCallback(mUserChangedCallback);
+        mKeyguardStateController.removeCallback(mSmartBarKeyguardCallback);
         mWakefulnessLifecycle.removeObserver(mWakefulnessObserver);
         if (mOrientationHandle != null) {
             resetSecondaryHandle();
@@ -1417,7 +1449,92 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
         imeSwitcherButton.setOnClickListener(this::onImeSwitcherClick);
         imeSwitcherButton.setOnLongClickListener(this::onImeSwitcherLongClick);
 
+        final ButtonDispatcher startButton = mView.getSmartBarStartButton();
+        final ButtonDispatcher endButton = mView.getSmartBarEndButton();
+        if (startButton != null) {
+            startButton.setOnClickListener(this::onSmartBarClick);
+            startButton.setLongClickable(false);
+        }
+        if (endButton != null) {
+            endButton.setOnClickListener(this::onSmartBarClick);
+            endButton.setLongClickable(false);
+        }
         updateScreenPinningGestures();
+    }
+
+    private void onSmartBarClick(View view) {
+        // A custom action must never bypass disabled navigation, the lock screen or kiosk mode.
+        if (!mIsOnDefaultDisplay || !view.isShown() || !mView.canUseSmartBarButtons()
+                || mScreenPinningActive
+                || mKeyguardStateController.isShowing()
+                || !(view.getTag() instanceof SmartBarLayout.Action)) {
+            return;
+        }
+        final SmartBarLayout.Action action = (SmartBarLayout.Action) view.getTag();
+        final boolean start = view.getId() == R.id.rr_smartbar_start;
+        if (!start && view.getId() != R.id.rr_smartbar_end) {
+            return;
+        }
+        // Reject a stale click after a settings change or user switch.
+        if (Settings.Secure.getIntForUser(mContext.getContentResolver(), SmartBarLayout.ENABLED,
+                0, UserHandle.USER_CURRENT) != 1
+                || action != SmartBarLayout.Action.parse(Settings.Secure.getStringForUser(
+                        mContext.getContentResolver(), start ? SmartBarLayout.START_ACTION
+                                : SmartBarLayout.END_ACTION, UserHandle.USER_CURRENT),
+                        start ? SmartBarLayout.DEFAULT_START : SmartBarLayout.DEFAULT_END)) {
+            return;
+        }
+        try {
+            final ActivityManager activityManager = mContext.getSystemService(ActivityManager.class);
+            if (activityManager == null
+                    || activityManager.getLockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE) {
+                return;
+            }
+            switch (action) {
+                case SCREENSHOT:
+                    final long now = SystemClock.uptimeMillis();
+                    if (mLastSmartBarScreenshot != 0 && now - mLastSmartBarScreenshot < 1500) {
+                        return;
+                    }
+                    mLastSmartBarScreenshot = now;
+                    if (mSmartBarScreenshotHelper == null) {
+                        mSmartBarScreenshotHelper = new ScreenshotHelper(mContext);
+                    }
+                    mSmartBarScreenshotHelper.takeScreenshot(
+                            WindowManager.ScreenshotSource.SCREENSHOT_OTHER, mHandler, null);
+                    break;
+                case NOTIFICATIONS:
+                    if ((mDisabledFlags1 & StatusBarManager.DISABLE_EXPAND) == 0
+                            && (mDisabledFlags2 & StatusBarManager.DISABLE2_NOTIFICATION_SHADE) == 0) {
+                        mCommandQueue.animateExpandNotificationsPanel();
+                    }
+                    break;
+                case QUICK_SETTINGS:
+                    if ((mDisabledFlags1 & StatusBarManager.DISABLE_EXPAND) == 0
+                            && (mDisabledFlags2 & (StatusBarManager.DISABLE2_QUICK_SETTINGS
+                                    | StatusBarManager.DISABLE2_NOTIFICATION_SHADE)) == 0) {
+                        mCommandQueue.animateExpandSettingsPanel(null);
+                    }
+                    break;
+                case VOLUME:
+                    final AudioManager audioManager = mContext.getSystemService(AudioManager.class);
+                    if (audioManager != null) {
+                        audioManager.adjustVolume(AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);
+                    }
+                    break;
+                case SCREEN_OFF:
+                    final PowerManager powerManager = mContext.getSystemService(PowerManager.class);
+                    if (powerManager != null) {
+                        powerManager.goToSleep(SystemClock.uptimeMillis());
+                    }
+                    break;
+                default:
+                    break;
+            }
+        } catch (RuntimeException e) {
+            // A temporarily unavailable service must not crash SystemUI.
+            Log.w(TAG, "Unable to perform SmartBar action", e);
+        }
     }
 
     @VisibleForTesting
@@ -1928,6 +2045,9 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
                 public void onUserChanged(int newUser, @NonNull Context userContext) {
                     // The accessibility settings may be different for the new user
                     updateAccessibilityStateFlags();
+                    if (mView.isAttachedToWindow()) {
+                        mView.refreshSmartBarSettings();
+                    }
                 }
             };
 
@@ -1987,6 +2107,10 @@ public class NavigationBar extends ViewController<NavigationBarView> implements 
                 useNearestRegion);
         updateButtonLocation(
                 region, touchRegionCache, mView.getAccessibilityButton(), inScreenSpace,
+                useNearestRegion);
+        updateButtonLocation(region, touchRegionCache, mView.getSmartBarStartButton(), inScreenSpace,
+                useNearestRegion);
+        updateButtonLocation(region, touchRegionCache, mView.getSmartBarEndButton(), inScreenSpace,
                 useNearestRegion);
         if (mView.getFloatingRotationButton().isVisible()) {
             // Note: this button is floating so the nearest region doesn't apply

@@ -98,7 +98,7 @@ class MessageCard : IslandCard() {
             setHintTextColor(islandInk.resolve(IslandTextRole.SECONDARY, HINT))
             background = GradientDrawable().apply {
                 cornerRadius = dp(23f).toFloat()
-                setColor(BUTTON)
+                setColor(messageFill())
             }
             setPadding(dp(18f), 0, dp(18f), 0)
             gravity = Gravity.CENTER_VERTICAL
@@ -132,6 +132,20 @@ class MessageCard : IslandCard() {
         reply.addView(send, LinearLayout.LayoutParams(replyH, replyH))
         column.addView(reply, LinearLayout.LayoutParams(-1, -2))
         return column
+    }
+
+    // Keep only the conversation bubbles and reply field readable over glass.
+    private fun messageFill(fromUser: Boolean = false): Int =
+        if (IslandCard.onGlass) GLASS_MESSAGE_FILL else if (fromUser) OWN else BUTTON
+
+    override fun onGlassChanged(view: View, onGlass: Boolean) {
+        super.onGlassChanged(view, onGlass)
+        (box.background as? GradientDrawable)?.setColor(messageFill())
+        for (i in 0 until bubbles.childCount) {
+            val bubble = bubbles.getChildAt(i)
+            val fromUser = (bubble.layoutParams as? LinearLayout.LayoutParams)?.gravity == Gravity.END
+            (bubble.background as? GradientDrawable)?.setColor(messageFill(fromUser))
+        }
     }
 
     override fun onTextColorsChanged() {
@@ -208,7 +222,7 @@ class MessageCard : IslandCard() {
                 val r = dp(18f).toFloat()
                 val s = dp(6f).toFloat()
                 background = GradientDrawable().apply {
-                    setColor(if (m.fromUser) OWN else BUTTON)
+                    setColor(messageFill(m.fromUser))
                     cornerRadii = if (m.fromUser) floatArrayOf(r, r, r, r, s, s, r, r)
                         else floatArrayOf(r, r, r, r, r, r, s, s)
                 }
@@ -312,5 +326,6 @@ class MessageCard : IslandCard() {
         const val CHIP_RIM = 0x8060A5FA.toInt()
         const val HINT = 0xFF8F7F83.toInt()
         const val OWN = 0xFF173A6B.toInt()
+        const val GLASS_MESSAGE_FILL = 0x80000000.toInt()
     }
 }

@@ -42,6 +42,8 @@ internal data class PortalResult(
     val remember: Boolean = false,
     val symbol: ImageVector? = null,
     val loadIcon: ((Int) -> Drawable?)? = null,
+    val id: String = "",
+    val contactId: Long = -1,
     val run: () -> Unit,
 )
 
@@ -74,23 +76,34 @@ internal class PortalSources(private val host: PortalActivity) {
             loadIcon = if (detail == R.string.portal_contact) contactIcon(intent) else null,
         ) { host.open(intent) }
 
-    private fun settings(term: String): List<PortalResult> {
+    private val options get() = host.options
+
+    private fun matches(label: String, words: String, term: String) =
+        term.isEmpty() || "$label $words".matchesPortal(term) ||
+            (options.initials && PortalMatching.initials(label, term))
+
+    private fun ordered(rows: List<PortalResult>, term: String) =
+        PortalMatching.sorted(rows, term, options.counts, options.aliases, options.initials)
+
+    fun settings(term: String): List<PortalResult> {
         val rows = mutableListOf<PortalResult>()
         fun setting(id: Int, action: String, words: String, symbol: ImageVector) {
             val label = host.getString(id)
-            if (("$label $words").matchesPortal(term)) {
+            if (matches(label, words, term)) {
                 rows += target(label, R.string.portal_prefs, Intent(action).setPackage("com.android.settings"), symbol)
+                    .copy(id = "setting:" + host.resources.getResourceEntryName(id))
             }
         }
         fun remix(id: Int, section: String, key: String, words: String) {
             val label = host.getString(id)
-            if (("$label $words $section remixer").matchesPortal(term)) {
+            if (matches(label, "$words $section remixer", term)) {
                 rows += target(label, R.string.portal_remixer, portalDestination(section, key))
+                    .copy(id = "setting:" + host.resources.getResourceEntryName(id))
             }
         }
         if ("remixer customization".matchesPortal(term)) {
             rows += target(host.getString(R.string.portal_remixer), R.string.portal_prefs,
-                Intent("com.resurrection.settings.REMIXER").setPackage("com.android.settings"))
+                Intent("com.resurrection.settings.REMIXER").setPackage("com.android.settings")).copy(id = "setting:remixer")
         }
         setting(R.string.portal_wifi, Settings.ACTION_WIFI_SETTINGS, "internet wifi networks", Icons.Filled.Wifi)
         setting(R.string.portal_bt, Settings.ACTION_BLUETOOTH_SETTINGS, "devices headphones", Icons.Filled.Bluetooth)
@@ -138,32 +151,44 @@ internal class PortalSources(private val host: PortalActivity) {
         remix(R.string.portal_haptics, "misc", "remixer_haptics", "vibration")
         remix(R.string.portal_volume, "misc", "volume_page", "audio sound")
         remix(R.string.portal_backup, "misc", "backup_page", "restore")
-        return rows.sortedBy { !it.title.startsWith(term, true) }.take(8)
+        return if (term.isEmpty()) rows else ordered(rows, term).take(8)
     }
 
     private fun applications(term: String, signal: CancellationSignal): List<PortalResult> {
         val launcher = host.getSystemService(LauncherApps::class.java) ?: return emptyList()
         val installed = apps ?: launcher.getActivityList(null, Process.myUserHandle()).map { info ->
             signal.throwIfCanceled()
-            val component = info.componentName
-            PortalResult(info.label.toString(), host.getString(R.string.portal_app), remember = true,
-                symbol = Icons.Filled.Apps, loadIcon = { dpi -> info.getBadgedIcon(dpi) }) {
-                launcher.startMainActivity(component, Process.myUserHandle(), null, null)
-            }
+            app(launcher, info)
         }.also { if (!signal.isCanceled) apps = it }
-        return installed.filter { it.title.matchesPortal(term) }
-            .sortedBy { !it.title.startsWith(term, true) }.take(5)
+        val parts = term.split(' ')
+        val hidden = options.hidden
+        val abbreviate = options.initials
+        return ordered(installed.filter { result ->
+            signal.throwIfCanceled()
+            (hidden.isEmpty() || result.id.substringAfter(':').substringBefore('/') !in hidden) &&
+                (parts.all { result.title.contains(it, ignoreCase = true) } ||
+                    (abbreviate && PortalMatching.initials(result.title, term)))
+        }, term).take(5)
     }
 
-    private fun contacts(term: String, signal: CancellationSignal): List<PortalResult> = buildList {
-        val filter = Uri.withAppendedPath(Contacts.CONTENT_FILTER_URI, Uri.encode(term))
+    fun app(launcher: LauncherApps, info: android.content.pm.LauncherActivityInfo): PortalResult {
+        val component = info.componentName
+        return PortalResult(info.label.toString(), host.getString(R.string.portal_app), remember = true,
+            id = "app:" + component.flattenToString(),
+            symbol = Icons.Filled.Apps, loadIcon = { dpi -> info.getBadgedIcon(dpi) }) {
+            launcher.startMainActivity(component, Process.myUserHandle(), null, null)
+        }
+    }
+
+    fun contactsAt(filter: Uri, signal: CancellationSignal): List<PortalResult> = buildList {
         val args = Bundle().apply { putInt(ContentResolver.QUERY_ARG_LIMIT, 4) }
-        resolver.query(filter, arrayOf(Contacts._ID, Contacts.DISPLAY_NAME), args, signal)?.use {
+        resolver.query(filter, arrayOf(Contacts._ID, Contacts.DISPLAY_NAME, Contacts.LOOKUP_KEY), args, signal)?.use {
             while (size < 4 && it.moveToNext()) {
                 signal.throwIfCanceled()
                 val name = it.getString(1) ?: continue
                 val uri = ContentUris.withAppendedId(Contacts.CONTENT_URI, it.getLong(0))
-                add(target(name, R.string.portal_contact, Intent(Intent.ACTION_VIEW, uri), Icons.Filled.Contacts))
+                add(target(name, R.string.portal_contact, Intent(Intent.ACTION_VIEW, uri), Icons.Filled.Contacts)
+                    .copy(id = "contact:" + it.getString(2), contactId = it.getLong(0)))
             }
         }
     }
@@ -216,9 +241,18 @@ internal class PortalSources(private val host: PortalActivity) {
         }
         source("settings", true) { settings(term) }
         source("apps", true) { applications(term, signal) }
-        if (term.length >= 2) source("contacts", false) { contacts(term, signal) }
+        if (term.length >= 2) source("contacts", false) { contactsAt(Uri.withAppendedPath(Contacts.CONTENT_FILTER_URI, Uri.encode(term)), signal) }
         if (term.length >= 3) source("files", false) { files(term, signal) }
-        source("web", false) {
+        if (options.naming) {
+            options.aliases.filterValues { it.startsWith(term, true) }.entries
+                .sortedByDescending { it.value.equals(term, true) }.take(5).forEach { (id, name) ->
+                    signal.throwIfCanceled()
+                    if (none { it.id == id }) {
+                    host.actionsMenu.resolve(id, signal)?.let { add(it.copy(detail = name)) }
+                }
+                }
+        }
+        if (!options.multi) source("web", false) {
             listOf(webResults(term))
         }
     }

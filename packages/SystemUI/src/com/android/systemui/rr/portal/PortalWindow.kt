@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,7 +64,7 @@ private fun Color.readableOn(surface: Color): Color {
 
 /** Field, history and matches share the selected QS active material. */
 @Composable
-private fun PortalSurface(content: @Composable (TileLook, TileColors) -> Unit) {
+internal fun PortalSurface(content: @Composable (TileLook, TileColors) -> Unit) {
     val look = tileLook(tileShapeStyle())
     val paint = tilePaintStyle()
     val tweaks = LocalQsTweaks.current
@@ -119,7 +121,7 @@ private fun PortalSurface(content: @Composable (TileLook, TileColors) -> Unit) {
 
 /** LazyColumn owns each icon request. A new result never inherits the previous row's icon. */
 @Composable
-private fun PortalResultIcon(result: PortalResult, tint: Color) {
+internal fun PortalResultIcon(result: PortalResult, tint: Color) {
     val load = result.loadIcon
     val dpi = LocalConfiguration.current.densityDpi
     val size = with(LocalDensity.current) { 32.dp.roundToPx() }
@@ -153,6 +155,7 @@ private fun PortalResultIcon(result: PortalResult, tint: Color) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PortalWindow(
+    host: PortalActivity,
     query: String,
     results: List<PortalResult>,
     busy: Boolean,
@@ -168,7 +171,24 @@ internal fun PortalWindow(
     val keyboard = LocalSoftwareKeyboardController.current
     val imeVisible = WindowInsets.isImeVisible
     var fieldFocused by remember { mutableStateOf(false) }
-    BackHandler { dismiss() }
+    var selected by remember(query) { mutableStateOf<PortalResult?>(null) }
+    var managing by remember {
+        mutableStateOf(host.intent.action == "com.android.systemui.rr.portal.MANAGE")
+    }
+    LaunchedEffect(query) { if (query.isNotEmpty()) managing = false }
+    val more: (PortalResult) -> Unit = { row ->
+        keyboard?.hide()
+        focusManager.clearFocus()
+        managing = false
+        selected = row
+    }
+    val back: () -> Unit = {
+        selected = null
+        managing = false
+    }
+    val revision = host.options.revision
+    LaunchedEffect(revision) { if (revision != 0) host.refreshPortal() }
+    BackHandler { if (selected != null || managing) back() else dismiss() }
     val glass = LocalQsGlass.current
     val window = (androidx.compose.ui.platform.LocalContext.current as? PortalActivity)?.window
     val blur = with(LocalDensity.current) { 16.dp.roundToPx() }
@@ -242,6 +262,16 @@ internal fun PortalWindow(
                             }
                         }
                     )
+                    if (host.options.manageable) {
+                        IconButton(onClick = {
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                            selected = null
+                            managing = !managing
+                        }) {
+                            Icon(Icons.Filled.Tune, stringResource(R.string.portal_manage), tint = ink)
+                        }
+                    }
                     IconButton(onClick = { if (query.isEmpty()) dismiss() else edit("") }) {
                         Icon(painterResource(R.drawable.ic_close),
                             stringResource(if (query.isEmpty()) R.string.portal_close else R.string.portal_clear),
@@ -249,6 +279,17 @@ internal fun PortalWindow(
                     }
                 }
             }
+            val selection = selected
+            if (managing) {
+                ManagePanel(host, back)
+                return@Column
+            }
+            if (selection != null) {
+                key(selection) { ActionPanel(host, selection, choose, more, back) }
+                return@Column
+            }
+            if (query.isEmpty()) PersonalRows(host, choose, more)
+            if (query.isNotBlank() && host.options.multi) ProviderStrip(host, query.trim(), choose)
             // Visibility follows the raw field immediately, independently of the lookup delay.
             if (query.isEmpty() && recent.isNotEmpty()) {
                 PortalSurface { look, colors ->
@@ -294,26 +335,15 @@ internal fun PortalWindow(
                                     modifier = Modifier.padding(18.dp), color = secondary)
                             }
                         }
-                        items(results) { result ->
-                            Row(Modifier.fillMaxWidth().clickable { choose(result) }
-                                .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                PortalResultIcon(result, primary)
-                                Column(Modifier.weight(1f)) {
-                                    Text(result.title, color = primary, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = look.labelStyle ?: MaterialTheme.typography.titleSmall)
-                                    Text(result.detail, color = secondary, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = look.secondaryLabelStyle ?: MaterialTheme.typography.bodySmall)
-                                }
-                            }
+                        items(results) { row ->
+                            PortalRow(row, colors, choose, if (host.actionsMenu.supports(row)) more else null, look)
                         }
                     }
                 }
             }
         }
     }
-    LaunchedEffect(focus) { focus.requestFocus() }
+    LaunchedEffect(focus) {
+        if (managing) keyboard?.hide() else focus.requestFocus()
+    }
 }

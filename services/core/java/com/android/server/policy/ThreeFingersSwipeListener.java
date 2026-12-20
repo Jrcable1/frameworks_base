@@ -34,6 +34,12 @@ public class ThreeFingersSwipeListener implements PointerEventListener {
     private static final int THREE_GESTURE_STATE_DETECTED_FALSE = 2;
     private static final int THREE_GESTURE_STATE_DETECTED_TRUE = 3;
     private static final int THREE_GESTURE_STATE_NO_DETECT = 4;
+    private volatile boolean mPortalEnabled;
+
+    void setPortalEnabled(boolean enabled) {
+        mPortalEnabled = enabled;
+    }
+
     private float[] mInitMotionY;
     private int[] mPointerIds;
     private final Context mContext;
@@ -85,6 +91,7 @@ public class ThreeFingersSwipeListener implements PointerEventListener {
             }
             if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
                 float distance = 0.0f;
+                boolean allUp = mPortalEnabled;
                 int i = 0;
                 while (i < 3) {
                     int index = event.findPointerIndex(mPointerIds[i]);
@@ -92,13 +99,18 @@ public class ThreeFingersSwipeListener implements PointerEventListener {
                         changeThreeGestureState(THREE_GESTURE_STATE_DETECTED_FALSE);
                         return;
                     } else {
-                        distance += event.getY(index) - mInitMotionY[i];
+                        float delta = event.getY(index) - mInitMotionY[i];
+                        distance += delta;
+                        allUp &= delta <= -mThreshold;
                         i++;
                     }
                 }
                 if (distance >= ((float) mThreeGestureThreshold)) {
                     changeThreeGestureState(THREE_GESTURE_STATE_DETECTED_TRUE);
                     mCallbacks.onSwipeThreeFingers();
+                } else if (allUp) {
+                    changeThreeGestureState(THREE_GESTURE_STATE_DETECTED_TRUE);
+                    mCallbacks.onPortalSwipe();
                 }
             }
         }
@@ -142,5 +154,6 @@ public class ThreeFingersSwipeListener implements PointerEventListener {
 
     interface Callbacks {
         void onSwipeThreeFingers();
+        default void onPortalSwipe() {}
     }
 }

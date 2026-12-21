@@ -18,6 +18,12 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class RrAnimationStyleTest {
     @Test
+    public void windowDirectionUsesIndependentKeys() {
+        assertEquals("rr_animation_window", RrAnimationStyle.windowKey(true));
+        assertEquals("rr_animation_window_exit", RrAnimationStyle.windowKey(false));
+    }
+
+    @Test
     public void durationIsBounded() {
         assertEquals(600L, RrAnimationStyle.duration(300, 0));
         assertEquals(300L, RrAnimationStyle.duration(300, 100));
